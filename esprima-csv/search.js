@@ -33,6 +33,13 @@ function searchModule(moduleName, requiredBy) {
         // unmodeled built-in modules
         return ['built-in', 'built-in'];
     }
+    // FAST_NO_DEPS: a package required by name (from node_modules) is not loaded: FAST models its calls as calls of an
+    // unknown function, as for a package that is not installed; the package's own files (relative or absolute paths)
+    // are loaded
+    if (process.env.FAST_NO_DEPS && !moduleName.startsWith('.') && !path.isAbsolute(moduleName)) {
+        console.error(`Error: required package ${moduleName} not found (FAST_NO_DEPS).`.lightRed.inverse);
+        return [undefined, undefined];
+    }
     let searchPaths = new Set();
     if (fs.existsSync(requiredBy) && fs.statSync(requiredBy).isFile()) {
         requiredBy = path.resolve(requiredBy, '..');
