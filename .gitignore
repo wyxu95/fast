@@ -8,6 +8,9 @@ logs
 *.out
 /.env
 /.venv
+/venv
+/.idea
+/test.js
 
 # esprima-csv
 node_modules/
@@ -29,6 +32,7 @@ out.dat
 */run_tmp/*.js
 status-*.txt
 cf_paths.ndjson
+evaluation.ndjson
 /npmtest/node_modules
 /npmtest/extracted_packages
 
