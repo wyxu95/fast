@@ -14,7 +14,8 @@
 //       FAST_SINK_LIST, the generated fs and fs/promises models return tainted content from their read functions
 //       (FILE_READS: what the read returns, the data of the callback, the data events of a read stream). stdin
 //       resolves readline to a model whose lines are tainted, ghaction resolves @actions/core and @actions/github to
-//       models whose inputs and event payload are tainted, mcptool resolves @modelcontextprotocol/sdk/server/* and
+//       models whose inputs and event payload are tainted, remote resolves express, fastify, koa, koa-router,
+//       @koa/router and @hapi/hapi to models whose route handlers and middleware get a tainted request, mcptool resolves @modelcontextprotocol/sdk/server/* and
 //       fastmcp to models that call the tool handlers with tainted arguments (builtin_packages/sources/).
 'use strict';
 
@@ -177,6 +178,14 @@ const SOURCE_MODELS = {
     '@actions/core': ['ghaction', 'actions-core.js'],
     '@actions/github': ['ghaction', 'actions-github.js'],
     fastmcp: ['mcptool', 'fastmcp.js'],
+    // remote: the web frameworks, whose route handlers and middleware get a tainted request
+    express: ['remote', 'express.js'],
+    fastify: ['remote', 'fastify.js'],
+    koa: ['remote', 'koa.js'],
+    'koa-router': ['remote', 'koa-router.js'],
+    '@koa/router': ['remote', 'koa-router.js'],
+    '@hapi/hapi': ['remote', 'hapi.js'],
+    hapi: ['remote', 'hapi.js'],
 };
 // the MCP SDK's server modules (@modelcontextprotocol/sdk/server/mcp.js, index.js, stdio.js, ...)
 const MCP_SDK_SERVER = '@modelcontextprotocol/sdk/server';

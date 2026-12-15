@@ -179,6 +179,8 @@ def vul_checking(G, pathes, vul_type):
                 ('end_with_func', ['sink_hqbpillvul_http_sendFile'])
             ]
             ]
+    if not plus.enabled('remote'):  # FAST_SOURCES without remote: no request, so not FAST's own rules either
+        path_traversal = []
     if plus.PT_ANY_SOURCE:  # any source that reaches the path of an fs function
         path_traversal.append([('has_user_input', None),
                 ('not_exist_func', signature_lists['sanitation']),

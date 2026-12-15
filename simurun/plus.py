@@ -2,7 +2,9 @@
 
 FAST_SOURCES=<kinds>   the sources of the case's roles, as the evaluation pipeline's ROLE_SOURCES names them:
     export        the parameters of the exported functions, called with tainted arguments in module mode (-m)
-    remote        the requests of the http, https, net and express models
+    remote        the requests of the http, https, net and express models, and with FAST_SOURCES the route handlers
+                  and middleware of express, fastify, koa, koa-router and hapi (builtin_packages/sources/); FAST's
+                  own path-traversal rule, which knows a request by its variable's name, needs remote
     commandargs   process.argv (and the yargs model)
     environment   process.env
     stdin         process.stdin, and the lines of readline (builtin_packages/sources/readline.js)
@@ -33,7 +35,8 @@ def enabled(kind):
 # the models whose __OpgTaintedFakeArg values are a source kind
 MODEL_KINDS = {'http.js': 'remote', 'https.js': 'remote', 'net.js': 'remote', 'express.js': 'remote',
                'readline.js': 'stdin', 'actions-core.js': 'ghaction', 'actions-github.js': 'ghaction',
-               'mcp-sdk.js': 'mcptool', 'fastmcp.js': 'mcptool'}
+               'mcp-sdk.js': 'mcptool', 'fastmcp.js': 'mcptool',
+               'fastify.js': 'remote', 'koa.js': 'remote', 'koa-router.js': 'remote', 'hapi.js': 'remote'}
 
 
 def model_taints(file_path):

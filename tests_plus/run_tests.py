@@ -78,6 +78,7 @@ tests.append(("pt_needs_any_source", "path_traversal", {**PLUS, "FAST_SOURCES": 
 program("pt_stock_rule", "var fs = require('fs'), http = require('http');\nhttp.createServer(function (req, res) "
         "{ fs.readFile(req.url, function (e, d) { res.end(d); }); }).listen(1);\n")
 tests.append(("pt_stock_rule", "path_traversal", {**PLUS, "FAST_SOURCES": "remote"}, True))
+tests.append(("pt_stock_rule", "path_traversal", {**PLUS, "FAST_SOURCES": "file"}, False))  # no request without remote
 
 # file content as a source in the path-traversal runs: one program per read function of the generated fs models
 FS = "var fs = require('fs');\n"
@@ -123,6 +124,30 @@ SOURCES = {
                                  "{ cp.exec('ls ' + req.params.arguments.cmd); });\n",
     "mcptool_fastmcp": EXEC + "var F = require('fastmcp').FastMCP;\nvar s = new F({name: 'x', version: '1'});\n"
                        "s.addTool({name: 'run', execute: function (args) { cp.exec('ls ' + args.cmd); }});\n",
+    "remote_express_get": EXEC + "var app = require('express')();\n"
+                          "app.get('/run', function (req, res) { cp.exec('ls ' + req.query.dir); res.send('ok'); });\n",
+    "remote_express_chain": EXEC + "var app = require('express')();\nfunction auth(req, res, next) { next(); }\n"
+                            "app.post('/run', auth, function (request, res) { cp.exec('ls ' + request.body.dir); });\n",
+    "remote_express_use": EXEC + "var app = require('express')();\n"
+                          "app.use(function (r, res, next) { cp.exec('ls ' + r.headers.dir); next(); });\n",
+    "remote_express_router": EXEC + "var router = require('express').Router();\n"
+                             "router.put('/run/:dir', function (req, res) { cp.exec('ls ' + req.params.dir); });\n",
+    "remote_fastify_get_opts": EXEC + "var app = require('fastify')();\n"
+                               "app.get('/run', {schema: {}}, async function (request, reply) { cp.exec('ls ' + request.query.dir); });\n",
+    "remote_fastify_route": EXEC + "var app = require('fastify')();\n"
+                            "app.route({method: 'GET', url: '/run', handler: function (req, reply) { cp.exec('ls ' + req.query.dir); }});\n",
+    "remote_fastify_register": EXEC + "var app = require('fastify')();\n"
+                               "app.register(function (f, opts, done) { f.post('/run', function (req, reply) { cp.exec('ls ' + req.body.dir); }); done(); });\n",
+    "remote_koa_use": EXEC + "var Koa = require('koa');\nvar app = new Koa();\n"
+                      "app.use(async function (ctx, next) { cp.exec('ls ' + ctx.query.dir); });\n",
+    "remote_koa_router": EXEC + "var Router = require('@koa/router');\nvar router = new Router();\n"
+                         "router.get('/run', function (ctx) { cp.exec('ls ' + ctx.request.query.dir); });\n",
+    "remote_hapi_route": EXEC + "var Hapi = require('@hapi/hapi');\nvar server = Hapi.server({port: 1});\n"
+                         "server.route({method: 'GET', path: '/run', handler: function (request, h) { cp.exec('ls ' + request.query.dir); }});\n",
+    "remote_hapi_route_array": EXEC + "var Hapi = require('@hapi/hapi');\nvar server = Hapi.server({port: 1});\n"
+                               "server.route([{method: 'GET', path: '/run', handler: function (request, h) { cp.exec('ls ' + request.query.dir); }}]);\n",
+    "remote_hapi_options_handler": EXEC + "var Hapi = require('@hapi/hapi');\nvar server = new Hapi.Server({port: 1});\n"
+                                   "server.route({method: 'POST', path: '/run', options: {handler: function (request, h) { cp.exec('ls ' + request.payload.dir); }}});\n",
     "mcptool_fastmcp_async": EXEC + "var F = require('fastmcp').FastMCP;\nvar s = new F({name: 'x', version: '1'});\n"
                              "s.addTool({name: 'run', execute: async (args, context) => { cp.exec('ls ' + args.cmd); }});\n",
 }
