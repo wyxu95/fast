@@ -9,6 +9,7 @@ import re
 import traceback as tb
 from .logger import *
 from . import modeled_js_builtins, modeled_builtin_modules
+from . import plus
 from .helpers import val_to_str, val_to_float, is_int
 from .helpers import js_cmp, wildcard, undefined, is_wildcard_obj
 from .helpers2 import *
@@ -3853,6 +3854,8 @@ def get_module_exports(G, file_path):
     return module_exports_objs, ast_node
 
 def run_exported_functions(G, module_exports_objs, extra, file_path):
+    if not plus.enabled('export'):  # FAST_SOURCES without export: no exported function is a source
+        return
     # In module mode, file stack:
     # [stdin/helper file, entry file, ...]
     # Because files will be popped before run_exported_functions starts,

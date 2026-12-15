@@ -1,0 +1,53 @@
+"""FAST+ switches of the analysis, all off unless their environment variable is set (stock FAST otherwise):
+
+FAST_SOURCES=<kinds>   the sources of the case's roles, as the evaluation pipeline's ROLE_SOURCES names them:
+    export        the parameters of the exported functions, called with tainted arguments in module mode (-m)
+    remote        the requests of the http, https, net and express models
+    commandargs   process.argv (and the yargs model)
+    environment   process.env
+    stdin         process.stdin, and the lines of readline (builtin_packages/sources/readline.js)
+    file          the content that fs.readFile and fs.readFileSync return
+    ghaction      the inputs of @actions/core and the event payload of @actions/github (builtin_packages/sources/)
+  A kind that is not listed taints nothing; the process object is no longer tainted as a whole.
+FAST_PT_ANY_SOURCE=1   path traversal is also any source that reaches the path of an fs function
+    (sink_hqbpillvul_fs_read of FAST's fs model, sink_hqbpillvul_fs_path of FAST_SINK_LIST's models), with no
+    response write; FAST's own rule (a request's URL, a file read, a response write) stays.
+FAST_SINK_LIST is a switch of the module resolver (esprima-csv/plus.js).
+"""
+import os
+
+_sources = os.environ.get('FAST_SOURCES')
+KINDS = None if _sources is None else {k for k in _sources.split(',') if k}
+
+PT_ANY_SOURCE = bool(os.environ.get('FAST_PT_ANY_SOURCE'))
+PT_SINKS = ['sink_hqbpillvul_fs_read', 'sink_hqbpillvul_fs_path']
+
+
+def enabled(kind):
+    """A source kind taints: always in stock FAST (FAST_SOURCES unset)."""
+    return KINDS is None or kind in KINDS
+
+
+# the models whose __OpgTaintedFakeArg values are a source kind
+MODEL_KINDS = {'http.js': 'remote', 'https.js': 'remote', 'net.js': 'remote', 'express.js': 'remote',
+               'readline.js': 'stdin', 'actions-core.js': 'ghaction', 'actions-github.js': 'ghaction'}
+
+
+def model_taints(file_path):
+    """A tainted fake argument made in this model file is tainted (a model of no kind: always)."""
+    kind = MODEL_KINDS.get(os.path.basename(file_path or ''))
+    return kind is None or enabled(kind)
+
+
+def user_input_files():
+    """The models where a path that starts is user input (TraceRule.has_user_input)."""
+    if KINDS is None:
+        return ['http.js', 'process.js', 'yargs.js']
+    files = []
+    if enabled('remote'):
+        files.append('http.js')
+    if enabled('commandargs') or enabled('environment'):
+        files.append('process.js')
+    if enabled('commandargs'):
+        files.append('yargs.js')
+    return files

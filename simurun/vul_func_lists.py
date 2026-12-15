@@ -41,6 +41,11 @@ signature_lists = {
             ]
 }
 
+# FAST_PT_ANY_SOURCE (plus.py): the path of an fs function is a path-traversal sink too
+from . import plus as _plus
+if _plus.PT_ANY_SOURCE:
+    signature_lists['path_traversal'] = signature_lists['path_traversal'] + _plus.PT_SINKS
+
 def get_all_sign_list():
     """
     return a list of all the signature functions

@@ -1,5 +1,6 @@
 from .trace_rule import TraceRule
 from .vul_func_lists import *
+from . import plus
 
 def get_path_text(G, path, caller):
     """
@@ -178,6 +179,10 @@ def vul_checking(G, pathes, vul_type):
                 ('end_with_func', ['sink_hqbpillvul_http_sendFile'])
             ]
             ]
+    if plus.PT_ANY_SOURCE:  # any source that reaches the path of an fs function
+        path_traversal.append([('has_user_input', None),
+                ('not_exist_func', signature_lists['sanitation']),
+                ('end_with_func', plus.PT_SINKS)])
     nosql_rule_lists = [
             [('has_user_input', None), ('not_start_within_file', ['mongodb.js', 'monk.js']), ('not_exist_func', ['parseInt'])]
             ]

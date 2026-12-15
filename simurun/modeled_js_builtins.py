@@ -2,6 +2,7 @@ from .graph import Graph
 from .utilities import NodeHandleResult, BranchTag, BranchTagContainer, ExtraInfo, get_random_hex
 from .utilities import wildcard
 from . import opgen
+from . import plus
 from .helpers import val_to_str, is_int
 from .helpers import convert_prop_names_to_wildcard
 from .helpers import copy_objs_for_branch, copy_objs_for_parameters
@@ -53,6 +54,8 @@ def setup_js_builtins(G: Graph):
 
 def opg_tainted_fake_arg_constructor(G: Graph, call_ast, extra, _, *args):
     returned_obj = G.add_obj_node(call_ast, js_type=None, value=wildcard)
+    if not plus.model_taints(G.get_node_file_path(call_ast)):  # FAST_SOURCES: a kind that is off
+        return NodeHandleResult(obj_nodes=[returned_obj])
     G.set_node_attr(returned_obj, ('tainted', True))
     G.set_node_attr(returned_obj, ('fake_arg', True))
     return NodeHandleResult(obj_nodes=[returned_obj])
@@ -1199,11 +1202,19 @@ def setup_global_objs(G: Graph):
     G.add_blank_func_as_prop('error', console_obj, console_log)
 
     process_obj = G.add_obj_to_scope(name='process', scope=G.BASE_SCOPE, js_type='object', value=wildcard)
-    G.set_node_attr(process_obj, ('fake_arg', True))
-    G.set_node_attr(process_obj, ('tainted', True))
+    if plus.KINDS is None:  # stock: the whole process object is user input
+        G.set_node_attr(process_obj, ('fake_arg', True))
+        G.set_node_attr(process_obj, ('tainted', True))
     argv = G.add_obj_as_prop(prop_name='argv', parent_obj=process_obj, js_type='array', value=wildcard)
-    G.set_node_attr(argv, ('fake_arg', True))
-    G.set_node_attr(argv, ('tainted', True))
+    if plus.enabled('commandargs'):
+        G.set_node_attr(argv, ('fake_arg', True))
+        G.set_node_attr(argv, ('tainted', True))
+    if plus.KINDS is not None:  # FAST_SOURCES: process.env and process.stdin by their kinds
+        for prop, kind in (('env', 'environment'), ('stdin', 'stdin')):
+            obj = G.add_obj_as_prop(prop_name=prop, parent_obj=process_obj, js_type='object', value=wildcard)
+            if plus.enabled(kind):
+                G.set_node_attr(obj, ('fake_arg', True))
+                G.set_node_attr(obj, ('tainted', True))
     version_obj = G.add_obj_as_prop(prop_name='versions', parent_obj=process_obj, js_type='object', value=wildcard)
     G.add_obj_as_prop(prop_name='modules', parent_obj=version_obj, js_type='string', value=wildcard)
     G.add_obj_as_prop(prop_name='platform', parent_obj=process_obj, js_type='string', value=wildcard)

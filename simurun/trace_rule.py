@@ -1,3 +1,6 @@
+from . import plus
+
+
 class TraceRuleInterface:
     def __init__(self, key, value, G):
         pass
@@ -193,7 +196,7 @@ class TraceRuleNew(TraceRuleInterface):
                     print(obj[0], node_attr, self.graph.get_node_attr(obj[1]))
                     return True
             """
-        if self.start_within_file(['http.js', 'process.js', 'yargs.js'], path):
+        if self.start_within_file(plus.user_input_files(), path):
             return True
         return False
 
@@ -417,7 +420,7 @@ class TraceRuleOld(TraceRuleInterface):
                     print(obj[0], node_attr, self.graph.get_node_attr(obj[1]))
                     return True
             """
-        if self.start_within_file(['http.js', 'process.js', 'yargs.js'], path):
+        if self.start_within_file(plus.user_input_files(), path):
             return True
         return False
 

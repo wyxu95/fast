@@ -92,3 +92,6 @@ Icon
 Network Trash Folder
 Temporary Items
 .apdisk
+
+# FAST_SINK_LIST: the generated models
+/builtin_packages/_generated/

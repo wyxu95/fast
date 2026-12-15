@@ -5,11 +5,18 @@ const os = require('os');
 const path = require('path');
 const builtInModules = require('module').builtinModules;
 const ansicolor = require('ansicolor').nice;
+const plus = require('./plus.js');
 
 // FAST_BABEL: TypeScript and JSX sources are modules too
 const SOURCE_EXTENSIONS = process.env.FAST_BABEL ? ['.ts', '.tsx', '.mts', '.cts', '.jsx'] : [];
 
 function searchModule(moduleName, requiredBy) {
+    // FAST_SINK_LIST, FAST_SOURCES (plus.js): the models of listed sink modules and of source modules come first
+    const plusModel = plus.sourceModel(moduleName) || plus.sinkModel(moduleName);
+    if (plusModel) {
+        console.error(`Package ${moduleName} found at ${plusModel}.`.white.inverse);
+        return [plusModel, path.dirname(plusModel)];
+    }
     var selfBuiltPackages = ['yargs', 'execa', 'express', 'send', 'async', 'mz/child_process', 'denodeify','commander', 'platform-command', 'grunt', 'pm', 'boom', 'async'];
     selfBuiltPackages = selfBuiltPackages.concat(['mongodb', 'monk']);
     // FAST_NO_PACKAGE_MODELS (Wenyuan's fix 07404f5): the packages above come from node_modules, not from FAST's models

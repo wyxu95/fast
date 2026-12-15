@@ -3,6 +3,7 @@ from .utilities import NodeHandleResult, BranchTag, BranchTagContainer
 from .utilities import wildcard
 from .utilities import get_random_hex
 from . import opgen
+from . import plus
 from .helpers import val_to_str
 from .helpers2 import to_obj_nodes, to_values
 from .helpers2 import add_contributes_to
@@ -80,6 +81,11 @@ def read_file_sync(G: Graph, caller_ast, extra, _, path=NodeHandleResult(),
                 content))
         except Exception as e:
             logger.error(f'Read file {path} failed: {str(e)}')
+    if plus.KINDS is not None and plus.enabled('file'):  # FAST_SOURCES file: the content is user input
+        content_obj = G.add_obj_node(caller_ast, 'string', wildcard)
+        G.set_node_attr(content_obj, ('tainted', True))
+        G.set_node_attr(content_obj, ('fake_arg', True))
+        returned_objs.append(content_obj)
     # return NodeHandleResult(values=returned_values) # TODO: move to values
     return NodeHandleResult(obj_nodes=returned_objs, used_objs=used_objs)
 
