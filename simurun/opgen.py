@@ -2378,7 +2378,7 @@ def call_func_obj(G: Graph, func_obj, _args=[], _this=None, extra=None,
                         branches=next_branches), _this, *_args)
                     branch_created_objs.extend(h.obj_nodes)
                     branch_used_objs = h.used_objs
-                except TypeError as e:
+                except (TypeError,) + plus.BUILTIN_ERRORS as e:
                     logger.error(tb.format_exc())
             else:
                 logger.error(f'Error: try to new Python function {func_obj} {python_func}...')
@@ -2396,7 +2396,7 @@ def call_func_obj(G: Graph, func_obj, _args=[], _this=None, extra=None,
                 branch_used_objs = h.used_objs
                 returned_values.extend(h.values)
                 returned_value_sources.extend(h.value_sources)
-            except (TypeError, re.error) as e:
+            except (TypeError, re.error) + plus.BUILTIN_ERRORS as e:
                 logger.error(tb.format_exc())
 
         if func_ast:

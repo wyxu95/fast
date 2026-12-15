@@ -943,7 +943,8 @@ def object_values(G: Graph, caller_ast, extra, _, arg: NodeHandleResult, for_arr
                 added_obj = [G.add_obj_as_prop(wildcard, caller_ast,
                                         value=wildcard, parent_obj=obj)]
                 add_contributes_to(G, [obj], added_obj)
-                wildcard_prop_objs = [added_obj]
+                # FAST_ROBUST_BUILTINS: added_obj is already a list
+                wildcard_prop_objs = added_obj if plus.ROBUST_BUILTINS else [added_obj]
             returned_objs.extend(wildcard_prop_objs)
         returned_objs.append(arr)
     return NodeHandleResult(obj_nodes=returned_objs)
@@ -979,7 +980,8 @@ def object_entries(G: Graph, caller_ast, extra, _, arg: NodeHandleResult, for_ar
                 added_obj = [G.add_obj_as_prop(wildcard, caller_ast,
                                         value=wildcard, parent_obj=obj)]
                 add_contributes_to(G, [obj], added_obj)
-                wildcard_prop_objs = [added_obj]
+                # FAST_ROBUST_BUILTINS: added_obj is already a list
+                wildcard_prop_objs = added_obj if plus.ROBUST_BUILTINS else [added_obj]
             string = G.add_obj_node(caller_ast, 'string', wildcard)
             G.add_obj_as_prop('0', parent_obj=child_arr, tobe_added_obj=string)
             for prop_obj in wildcard_prop_objs:

@@ -16,6 +16,10 @@ FAST_SOURCES=<kinds>   the sources of the case's roles, as the evaluation pipeli
 FAST_PT_ANY_SOURCE=1   path traversal is also any source that reaches the path of an fs function
     (sink_hqbpillvul_fs_read of FAST's fs model, sink_hqbpillvul_fs_path of FAST_SINK_LIST's models), with no
     response write; FAST's own rule (a request's URL, a file read, a response write) stays.
+FAST_ROBUST_BUILTINS=1  two crashes of FAST's Python models of builtins: a model that raises IndexError (Math.sqrt()
+    without an argument) gives no result, as FAST already does for a TypeError of a model, instead of ending the run;
+    Object.values and Object.entries of a wildcard object no longer return a list inside their list of objects (which
+    ended the run with "unhashable type: 'list'").
 FAST_SINK_LIST is a switch of the module resolver (esprima-csv/plus.js).
 """
 import os
@@ -66,3 +70,8 @@ def is_model_path(file_path, builtin_path):
     """A file of FAST's models: builtin_packages/, and with FAST_SINK_LIST the models it generates in the run's folder
     (builtin_packages/_generated/ there, esprima-csv/plus.js)."""
     return file_path.startswith(builtin_path) or (SINK_LIST and '/builtin_packages/_generated/' in file_path)
+
+
+# FAST_ROBUST_BUILTINS: the errors of a builtin's Python model that end its call, not the run, besides FAST's TypeError
+ROBUST_BUILTINS = bool(os.environ.get('FAST_ROBUST_BUILTINS'))
+BUILTIN_ERRORS = (IndexError,) if ROBUST_BUILTINS else ()
