@@ -2071,7 +2071,7 @@ def simurun_function(G, func_ast, branches=None, block_scope=True,
             #     return returned_objs, used_objs
         else: # second run
             if not G.dont_quit and entry_node not in G.possible_cf_nodes and \
-                    file_path and not file_path.startswith(builtin_path): # not a modeled function
+                    file_path and not plus.is_model_path(file_path, builtin_path): # not a modeled function
                 logger.info((sty.ef.inverse + sty.fg.green + 
                     'FUNCTION {} {} SKIPPED by rough CF filtering, DECL OBJ {}'
                     + sty.rs.all).format(
@@ -2153,7 +2153,7 @@ def simurun_block(G, ast_node, parent_scope=None, branches=None,
     file_path = G.get_cur_file_path()
     prev_dont_quit = G.dont_quit
     if (file_path is None or # why?
-            file_path.startswith(builtin_path)): # modeled built-in modules
+            plus.is_model_path(file_path, builtin_path)): # modeled built-in modules
         G.dont_quit = 'built-in'
     if G.two_pass and not G.first_pass:
         if not G.dont_quit and ast_node not in G.possible_cf_nodes:
@@ -2228,7 +2228,7 @@ def simurun_block(G, ast_node, parent_scope=None, branches=None,
     G.scope_stack.pop()
 
     if (file_path is None or # why?
-            file_path.startswith(builtin_path)): # modeled built-in modules
+            plus.is_model_path(file_path, builtin_path)): # modeled built-in modules
         G.dont_quit = prev_dont_quit # restore
     
     exits = G.get_successors(ast_node, edge_type='EXIT')
@@ -2426,7 +2426,7 @@ def call_func_obj(G: Graph, func_obj, _args=[], _this=None, extra=None,
             # print(returned_objs is not None, used_objs is not None ,
             #         file_path is not None,
             #         file_path and not file_path.startswith(builtin_path))
-            if (not (file_path and file_path.startswith(builtin_path))
+            if (not (file_path and plus.is_model_path(file_path, builtin_path))
                     # not a modeled function
                     and G.get_node_attr(func_ast).get('labels:label')
                     != 'Artificial_AST' # not a dummy function
@@ -3805,7 +3805,7 @@ def handle_require(G: Graph, caller_ast, extra, _, module_names):
                         else:
                             logger.error('Error: module.exports {} is unresolved but file AST node is unknown'.format(module_exports_objs[0]))
                 if file_path != 'built-in' and \
-                        not file_path.startswith(builtin_path) and G.run_all:
+                        not plus.is_model_path(file_path, builtin_path) and G.run_all:
                     run_exported_functions(G, module_exports_objs, extra,
                         file_path=G.get_node_file_path(file_ast_node))
             else:

@@ -1,13 +1,18 @@
 // FAST+ switches of the module resolver (search.js), all off unless their environment variable is set:
 //
-//   FAST_SINK_LIST=<json file>|default   the native functions that are sinks, by class (default: ../sinks-schema.json).
-//       A module of the list resolves to a model generated in builtin_packages/_generated/<hash>/: FAST's own model of
-//       the module, if it has one, and for each listed function a model that calls the class's sink with the listed
-//       arguments (a function FAST models already keeps its model and calls the sink first). node:<module> is
-//       <module>; fs.promises is the list's fs/promises.
-//   FAST_SOURCES=<kinds>                 the sources of the case's roles (the kinds of the pipeline's ROLE_SOURCES):
-//       stdin resolves readline to a model whose lines are tainted, ghaction resolves @actions/core and
-//       @actions/github to models whose inputs and event payload are tainted (builtin_packages/sources/).
+//   FAST_SINK_LIST=<json file>   the project's sink list (evaluation-pipeline/misc/sinks.json): {"sinks": [{"module",
+//       "function", "class", "args": [positions] | "all", "new": true for a constructor}], "reexports": {"fs":
+//       ["fs-extra", ...]}}. A module of the list (also as node:<module>, or a package that re-exports it) resolves
+//       to a model generated in the run's folder, builtin_packages/_generated/<hash>/: FAST's own model of the
+//       module, if it has one, and for each listed function a model that calls the class's sink with the listed
+//       arguments (a function FAST models already keeps its model and calls the sink first).
+//         - "<module>.<Class>" (inspector.Session): methods of the class <Class> that the module exports.
+//         - FileHandle: methods of the object that fs/promises' open resolves to.
+//         - fs.promises is the module fs/promises.
+//         - A global (module null: eval, Function, require, import) is left to FAST's engine.
+//   FAST_SOURCES=<kinds>   the sources of the case's roles (the kinds of the pipeline's ROLE_SOURCES): stdin
+//       resolves readline to a model whose lines are tainted, ghaction resolves @actions/core and @actions/github to
+//       models whose inputs and event payload are tainted (builtin_packages/sources/).
 'use strict';
 
 const crypto = require('crypto');
@@ -21,52 +26,87 @@ const SINK_OF_CLASS = {
     'code-injection': 'sink_hqbpillvul_eval',
 };
 const MAX_ARGS = 6;
+const PARAMS = Array.from({ length: MAX_ARGS }, (_, i) => 'a' + i).join(', ');
 
-let sinkList;  // module -> [entries]; null when FAST_SINK_LIST is unset
+let sinkList;  // null when FAST_SINK_LIST is unset
 
 function loadSinkList() {
     if (sinkList !== undefined) return sinkList;
-    const setting = process.env.FAST_SINK_LIST;
-    if (!setting) return (sinkList = null);
-    const file = setting === 'default' ? path.resolve(__dirname, '..', 'sinks-schema.json') : setting;
+    const file = process.env.FAST_SINK_LIST;
+    if (!file) return (sinkList = null);
     const text = fs.readFileSync(file, 'utf8');
-    const entries = JSON.parse(text).sinks;
-    sinkList = { hash: crypto.createHash('sha1').update(text).digest('hex').slice(0, 12), modules: new Map() };
-    for (const e of entries) {
-        if (!e.module || !SINK_OF_CLASS[e.class]) continue;  // eval, Function: sinks of FAST's engine
-        if (!sinkList.modules.has(e.module)) sinkList.modules.set(e.module, []);
-        sinkList.modules.get(e.module).push(e);
+    const doc = JSON.parse(text);
+    sinkList = {
+        hash: crypto.createHash('sha1').update(text).digest('hex').slice(0, 12),
+        modules: new Map(),   // requirable module -> {functions: [entries], classes: Map(class -> [entries])}
+        fileHandle: [],       // methods of fs/promises' FileHandle
+        aliases: new Map(),   // a package that re-exports a module -> the module
+    };
+    const moduleOf = name => {
+        if (!sinkList.modules.has(name)) sinkList.modules.set(name, { functions: [], classes: new Map() });
+        return sinkList.modules.get(name);
+    };
+    for (const e of doc.sinks) {
+        if (e.module === null || !SINK_OF_CLASS[e.class]) continue;  // eval, Function, require, import: FAST's engine
+        if (e.module === 'FileHandle') {
+            sinkList.fileHandle.push(e);
+            moduleOf('fs/promises');
+            continue;
+        }
+        const dot = e.module.indexOf('.');
+        if (dot > 0) {  // <module>.<Class>
+            const m = moduleOf(e.module.slice(0, dot)), cls = e.module.slice(dot + 1);
+            if (!m.classes.has(cls)) m.classes.set(cls, []);
+            m.classes.get(cls).push(e);
+        } else {
+            moduleOf(e.module).functions.push(e);
+        }
+    }
+    for (const [target, packages] of Object.entries(doc.reexports || {})) {
+        for (const p of packages) sinkList.aliases.set(p, target);
     }
     return sinkList;
 }
 
-const params = Array.from({ length: MAX_ARGS }, (_, i) => 'a' + i).join(', ');
+const argsOf = e => (e.args === 'all' ? Array.from({ length: MAX_ARGS }, (_, i) => i) : e.args);
 
-// the model of one listed function: the sink on its listed arguments, then FAST's own model of it (when there is one)
-// or the callbacks among the other arguments with the sink's result
+// a call of the class's sink on the listed arguments
+const sinkCall = e => `${SINK_OF_CLASS[e.class]}(${argsOf(e).map(i => 'a' + i).join(', ')})`;
+
+// the model of one listed function: the sink, then FAST's own model of the function (when there is one) or the
+// callbacks among the other arguments with the sink's result
 function stub(e, own) {
-    const sink = SINK_OF_CLASS[e.class];
-    const listed = e.args.map(i => 'a' + i).join(', ');
-    const rest = Array.from({ length: MAX_ARGS }, (_, i) => i).filter(i => !e.args.includes(i));
+    if (e.new) return `function ${e.function}(${PARAMS}) {\n  ${sinkCall(e)};\n}`;
+    const rest = Array.from({ length: MAX_ARGS }, (_, i) => i).filter(i => !argsOf(e).includes(i));
     const body = own
-        ? `  ${sink}(${listed});\n  return ${own}(${params});\n`
-        : `  var ret = ${sink}(${listed});\n` + rest.map(i => `  a${i}(null, ret);\n`).join('') + '  return ret;\n';
-    return `function (${params}) {\n${body}}`;
+        ? `  ${sinkCall(e)};\n  return ${own}(${PARAMS});\n`
+        : `  var ret = ${sinkCall(e)};\n` + rest.map(i => `  a${i}(null, ret);\n`).join('') + '  return ret;\n';
+    return `function (${PARAMS}) {\n${body}}`;
 }
 
-function generate(moduleName, entries) {
+function generate(moduleName) {
+    const m = sinkList.modules.get(moduleName);
     const own = path.join(PACKAGES, moduleName + '.js');
     let code = `// generated by FAST_SINK_LIST (esprima-csv/plus.js) for the module ${moduleName}\n`;
     code += fs.existsSync(own) ? fs.readFileSync(own, 'utf8') + '\n' : 'module.exports = {};\n';
-    for (const e of entries) {
+    if (moduleName === 'fs/promises' && sinkList.fileHandle.length) {
+        code += 'function __FastFileHandle() {\n' +
+            sinkList.fileHandle.map(e => `  this.${e.function} = ${stub(e, null)};\n`).join('') + '}\n';
+    }
+    for (const e of m.functions) {
         const name = e.function;
-        if (e.kind === 'new') {
-            code += `module.exports.${name} = function ${name}(${params}) {\n  ${SINK_OF_CLASS[e.class]}(` +
-                `${e.args.map(i => 'a' + i).join(', ')});\n};\n`;
-        } else {
-            code += `var __fast_own_${name} = module.exports.${name};\n`;
-            code += `module.exports.${name} = __fast_own_${name} ? ${stub(e, '__fast_own_' + name)} : ${stub(e, null)};\n`;
-        }
+        code += `var __fast_own_${name} = module.exports.${name};\n`;
+        code += `module.exports.${name} = __fast_own_${name} ? ${stub(e, '__fast_own_' + name)} : ${stub(e, null)};\n`;
+    }
+    if (moduleName === 'fs/promises' && sinkList.fileHandle.length) {
+        // open resolves to a FileHandle
+        const open = m.functions.find(e => e.function === 'open');
+        code += `module.exports.open = function (${PARAMS}) {\n` + (open ? `  ${sinkCall(open)};\n` : '') +
+            '  return new __FastFileHandle();\n};\n';
+    }
+    for (const [cls, methods] of m.classes) {
+        code += `module.exports.${cls} = function ${cls}() {\n` +
+            methods.map(e => `  this.${e.function} = ${stub(e, null)};\n`).join('') + '};\n';
     }
     if (moduleName === 'fs' && sinkList.modules.has('fs/promises')) {
         code += `module.exports.promises = require(${JSON.stringify(modelFile('fs/promises'))});\n`;
@@ -74,23 +114,23 @@ function generate(moduleName, entries) {
     return code;
 }
 
+// the generated model of a module, in the run's folder (FAST runs there; one run per folder)
 function modelFile(moduleName) {
-    const dir = path.join(PACKAGES, '_generated', sinkList.hash);
+    const dir = path.join(process.cwd(), 'builtin_packages', '_generated', sinkList.hash);
     const file = path.join(dir, moduleName.replace(/\//g, '+') + '.js');
     if (!fs.existsSync(file)) {
         fs.mkdirSync(dir, { recursive: true });
-        const tmp = `${file}.${process.pid}.tmp`;  // runs in parallel write the same content
-        fs.writeFileSync(tmp, generate(moduleName, sinkList.modules.get(moduleName)));
-        fs.renameSync(tmp, file);
+        fs.writeFileSync(file, generate(moduleName));
     }
     return file;
 }
 
-// the model of a listed module, or null
+// the model of a listed module (or of a package that re-exports one), or null
 function sinkModel(moduleName) {
     const list = loadSinkList();
     if (!list) return null;
-    const name = moduleName.startsWith('node:') ? moduleName.slice('node:'.length) : moduleName;
+    let name = moduleName.startsWith('node:') ? moduleName.slice('node:'.length) : moduleName;
+    name = list.aliases.get(name) || name;
     return list.modules.has(name) ? modelFile(name) : null;
 }
 

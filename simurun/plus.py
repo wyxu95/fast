@@ -51,3 +51,12 @@ def user_input_files():
     if enabled('commandargs'):
         files.append('yargs.js')
     return files
+
+
+SINK_LIST = bool(os.environ.get('FAST_SINK_LIST'))
+
+
+def is_model_path(file_path, builtin_path):
+    """A file of FAST's models: builtin_packages/, and with FAST_SINK_LIST the models it generates in the run's folder
+    (builtin_packages/_generated/ there, esprima-csv/plus.js)."""
+    return file_path.startswith(builtin_path) or (SINK_LIST and '/builtin_packages/_generated/' in file_path)

@@ -1,7 +1,8 @@
 """Small tests of FAST+'s switches: one program per listed sink function, the functions the sink rule leaves out, and
 one program per source kind. Each runs FAST (-m -C, PYTHONHASHSEED=0) with and without the switches.
 
-usage: run_tests.py <fast home> <out dir> [parallel]
+usage: run_tests.py <fast home> <sink list> <out dir> [parallel] [checked]
+(checked: only the runs with an expected result, not the stock runs for the record)
 writes <out dir>/results.tsv and prints a summary
 """
 import concurrent.futures as cf
@@ -11,10 +12,10 @@ import re
 import subprocess
 import sys
 
-fast, out = map(os.path.abspath, sys.argv[1:3])
-parallel = int(sys.argv[3]) if len(sys.argv) > 3 else 8
+fast, sink_list, out = map(os.path.abspath, sys.argv[1:4])
+parallel = int(sys.argv[4]) if len(sys.argv) > 4 else 8
 TYPE = {"path-traversal": "path_traversal", "command-injection": "os_command", "code-injection": "code_exec"}
-PLUS = {"FAST_SINK_LIST": "default", "FAST_PT_ANY_SOURCE": "1"}
+PLUS = {"FAST_SINK_LIST": sink_list, "FAST_PT_ANY_SOURCE": "1"}
 os.makedirs(out, exist_ok=True)
 tests = []  # name, code, vul type, env, expected detection
 
@@ -25,20 +26,43 @@ def program(name, code):
     return name
 
 
-# 1. every listed sink function, from an exported function's parameter: with the switches, without them
-for e in json.load(open(os.path.join(fast, "sinks-schema.json")))["sinks"]:
-    args = ", ".join("x" if i in e["args"] else "'a'" for i in range(max(e["args"]) + 1))
-    call = f"new m.{e['function']}({args})" if e["kind"] == "new" else f"m.{e['function']}({args})"
-    name = program(f"sink_{e['module'].replace('/', '_')}_{e['function']}",
-                   f"var m = require('{e['module']}');\nmodule.exports = function (x) {{ {call}; }};\n")
-    tests.append((name, TYPE[e["class"]], {**PLUS, "FAST_SOURCES": "export"}, True))
-    tests.append((name, TYPE[e["class"]], {}, None))  # stock, for the record
-# node: and fs.promises names
-for name, code, cls in [
-        ("alias_node_fs", "var m = require('node:fs');\nmodule.exports = function (x) { m.writeFileSync(x, 'a'); };\n", "path-traversal"),
-        ("alias_fs_promises", "var m = require('fs');\nmodule.exports = function (x) { m.promises.writeFile(x, 'a'); };\n", "path-traversal"),
-        ("alias_node_cp", "var m = require('node:child_process');\nmodule.exports = function (x) { m.exec(x); };\n", "command-injection"),
-        ("alias_node_vm", "var m = require('node:vm');\nmodule.exports = function (x) { m.runInNewContext(x); };\n", "code-injection")]:
+# 1. every listed sink function and every listed argument position, from an exported function's parameter: with the
+# switches, and stock for the record
+doc = json.load(open(sink_list))
+for e in doc["sinks"]:
+    positions = list(range(3)) if e["args"] == "all" else e["args"]
+    for pos in positions:
+        args = ", ".join("x" if i == pos else "'a'" for i in range(max(positions) + 1))
+        fn, mod = e["function"], e["module"]
+        if mod is None:  # a global: FAST's engine
+            call = {"eval": f"eval({args})", "Function": f"Function({args})", "require": f"require({args})",
+                    "import": f"import({args})"}[fn]
+            if e.get("new"):
+                call = f"new Function({args})"
+            code = f"module.exports = function (x) {{ {call}; }};\n"
+        elif mod == "FileHandle":
+            code = (f"var m = require('fs/promises');\nmodule.exports = async function (x) {{ "
+                    f"var h = await m.open('a'); h.{fn}({args}); }};\n")
+        elif "." in mod:
+            base, cls = mod.split(".", 1)
+            code = f"var m = require('{base}');\nmodule.exports = function (x) {{ new m.{cls}().{fn}({args}); }};\n"
+        else:
+            call = f"new m.{fn}({args})" if e.get("new") else f"m.{fn}({args})"
+            code = f"var m = require('{mod}');\nmodule.exports = function (x) {{ {call}; }};\n"
+        tag = f"{mod or 'global'}_{fn}{'_new' if e.get('new') else ''}_arg{pos}".replace("/", "_").replace(".", "_")
+        name = program("sink_" + tag, code)
+        tests.append((name, TYPE[e["class"]], {**PLUS, "FAST_SOURCES": "export"}, True))
+        tests.append((name, TYPE[e["class"]], {}, None))
+# node:, fs.promises and the re-exporting packages
+ALIASES = [("alias_node_fs", "var m = require('node:fs');\nmodule.exports = function (x) { m.writeFileSync(x, 'a'); };\n", "path-traversal"),
+           ("alias_fs_promises", "var m = require('fs');\nmodule.exports = function (x) { m.promises.writeFile(x, 'a'); };\n", "path-traversal"),
+           ("alias_node_cp", "var m = require('node:child_process');\nmodule.exports = function (x) { m.exec(x); };\n", "command-injection"),
+           ("alias_node_vm", "var m = require('node:vm');\nmodule.exports = function (x) { m.runInNewContext(x); };\n", "code-injection")]
+for target, packages in doc.get("reexports", {}).items():
+    for pkg in packages:
+        ALIASES.append((f"reexport_{pkg}", f"var m = require('{pkg}');\nmodule.exports = function (x) {{ m.writeFileSync(x, 'a'); }};\n",
+                        "path-traversal"))
+for name, code, cls in ALIASES:
     program(name, code)
     tests.append((name, TYPE[cls], {**PLUS, "FAST_SOURCES": "export"}, True))
     tests.append((name, TYPE[cls], {}, None))
@@ -48,7 +72,7 @@ for fn in ["statSync", "lstatSync", "existsSync", "accessSync", "realpathSync", 
     tests.append((name, "path_traversal", {**PLUS, "FAST_SOURCES": "export"}, False))
 # path traversal from a parameter needs FAST_PT_ANY_SOURCE
 program("pt_needs_any_source", "var fs = require('fs');\nmodule.exports = function (x) { fs.readFile(x, function () {}); };\n")
-tests.append(("pt_needs_any_source", "path_traversal", {"FAST_SINK_LIST": "default", "FAST_SOURCES": "export"}, False))
+tests.append(("pt_needs_any_source", "path_traversal", {"FAST_SINK_LIST": sink_list, "FAST_SOURCES": "export"}, False))
 tests.append(("pt_needs_any_source", "path_traversal", {**PLUS, "FAST_SOURCES": "export"}, True))
 # FAST's own path-traversal rule still holds
 program("pt_stock_rule", "var fs = require('fs'), http = require('http');\nhttp.createServer(function (req, res) "
@@ -80,7 +104,7 @@ for label, code in SOURCES.items():
 
 def run(test):
     name, vtype, env, expected = test
-    tag = "stock" if not env else "_".join(f"{k[5:].lower()}-{v}" for k, v in sorted(env.items()))
+    tag = "stock" if not env else "_".join(f"{k[5:].lower()}-{os.path.basename(v)}" for k, v in sorted(env.items()))
     work = os.path.join(out, "w", f"{name}.{vtype}.{tag}")
     os.makedirs(work, exist_ok=True)
     log = os.path.join(work, "run_log.log")
@@ -91,9 +115,12 @@ def run(test):
         if k not in env:
             full_env.pop(k, None)
     with open(os.path.join(work, "out.txt"), "w") as f:
-        subprocess.run([f"{fast}/venv/bin/python", "-m", "simurun", "-t", vtype, "-m", "-C",
-                        os.path.join(out, name + ".js")], cwd=work, env=full_env, stdout=f,
-                       stderr=subprocess.STDOUT, timeout=600)
+        try:
+            subprocess.run([f"{fast}/venv/bin/python", "-m", "simurun", "-t", vtype, "-m", "-C",
+                            os.path.join(out, name + ".js")], cwd=work, env=full_env, stdout=f,
+                           stderr=subprocess.STDOUT, timeout=600)
+        except subprocess.TimeoutExpired:  # a timeout is no finding
+            pass
     text = open(os.path.join(work, "out.txt"), errors="replace").read()
     found = bool(re.search(r"^success:  \[\[", re.sub(r"\x1b\[[0-9;]*m", "", text), re.M))
     for g in ("opg_nodes.tsv", "opg_rels.tsv"):
@@ -103,6 +130,8 @@ def run(test):
     return name, vtype, tag, found, expected, ok
 
 
+if len(sys.argv) > 5 and sys.argv[5] == "checked":
+    tests = [t for t in tests if t[3] is not None]
 with cf.ThreadPoolExecutor(parallel) as ex:
     results = list(ex.map(run, tests))
 with open(os.path.join(out, "results.tsv"), "w") as f:
