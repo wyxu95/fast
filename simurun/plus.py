@@ -8,6 +8,8 @@ FAST_SOURCES=<kinds>   the sources of the case's roles, as the evaluation pipeli
     stdin         process.stdin, and the lines of readline (builtin_packages/sources/readline.js)
     file          the content that fs.readFile and fs.readFileSync return
     ghaction      the inputs of @actions/core and the event payload of @actions/github (builtin_packages/sources/)
+    mcptool       the arguments of an MCP server's tool handlers: @modelcontextprotocol/sdk/server/* (McpServer.tool,
+                  registerTool, Server.setRequestHandler) and fastmcp (FastMCP.addTool) (builtin_packages/sources/)
   A kind that is not listed taints nothing; the process object is no longer tainted as a whole.
 FAST_PT_ANY_SOURCE=1   path traversal is also any source that reaches the path of an fs function
     (sink_hqbpillvul_fs_read of FAST's fs model, sink_hqbpillvul_fs_path of FAST_SINK_LIST's models), with no
@@ -30,7 +32,8 @@ def enabled(kind):
 
 # the models whose __OpgTaintedFakeArg values are a source kind
 MODEL_KINDS = {'http.js': 'remote', 'https.js': 'remote', 'net.js': 'remote', 'express.js': 'remote',
-               'readline.js': 'stdin', 'actions-core.js': 'ghaction', 'actions-github.js': 'ghaction'}
+               'readline.js': 'stdin', 'actions-core.js': 'ghaction', 'actions-github.js': 'ghaction',
+               'mcp-sdk.js': 'mcptool', 'fastmcp.js': 'mcptool'}
 
 
 def model_taints(file_path):

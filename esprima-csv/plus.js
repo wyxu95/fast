@@ -14,7 +14,8 @@
 //       FAST_SINK_LIST, the generated fs and fs/promises models return tainted content from their read functions
 //       (FILE_READS: what the read returns, the data of the callback, the data events of a read stream). stdin
 //       resolves readline to a model whose lines are tainted, ghaction resolves @actions/core and @actions/github to
-//       models whose inputs and event payload are tainted (builtin_packages/sources/).
+//       models whose inputs and event payload are tainted, mcptool resolves @modelcontextprotocol/sdk/server/* and
+//       fastmcp to models that call the tool handlers with tainted arguments (builtin_packages/sources/).
 'use strict';
 
 const crypto = require('crypto');
@@ -175,13 +176,16 @@ const SOURCE_MODELS = {
     readline: ['stdin', 'readline.js'],
     '@actions/core': ['ghaction', 'actions-core.js'],
     '@actions/github': ['ghaction', 'actions-github.js'],
+    fastmcp: ['mcptool', 'fastmcp.js'],
 };
+// the MCP SDK's server modules (@modelcontextprotocol/sdk/server/mcp.js, index.js, stdio.js, ...)
+const MCP_SDK_SERVER = '@modelcontextprotocol/sdk/server';
 
 // the source model of a module for the enabled kinds, or null
 function sourceModel(moduleName) {
     if (!process.env.FAST_SOURCES) return null;
     const name = moduleName.startsWith('node:') ? moduleName.slice('node:'.length) : moduleName;
-    const model = SOURCE_MODELS[name];
+    const model = SOURCE_MODELS[name] || (name.startsWith(MCP_SDK_SERVER) ? ['mcptool', 'mcp-sdk.js'] : null);
     if (!model || !process.env.FAST_SOURCES.split(',').includes(model[0])) return null;
     return path.join(PACKAGES, 'sources', model[1]);
 }

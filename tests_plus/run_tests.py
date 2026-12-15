@@ -111,6 +111,20 @@ SOURCES = {
     "file": EXEC + "var fs = require('fs');\ncp.exec('ls ' + fs.readFileSync('list.txt', 'utf8'));\n",
     "ghaction": EXEC + "cp.exec('ls ' + require('@actions/core').getInput('dir'));\n",
     "ghaction_payload": EXEC + "cp.exec('ls ' + require('@actions/github').context.payload.dir);\n",
+    "mcptool_tool": EXEC + "var M = require('@modelcontextprotocol/sdk/server/mcp.js');\n"
+                    "var s = new M.McpServer({name: 'x', version: '1'});\n"
+                    "s.tool('run', {cmd: 'z'}, function (args) { cp.exec('ls ' + args.cmd); });\n",
+    "mcptool_registerTool": EXEC + "var M = require('@modelcontextprotocol/sdk/server/mcp.js');\n"
+                            "var s = new M.McpServer({name: 'x', version: '1'});\n"
+                            "s.registerTool('run', {inputSchema: {}}, function (args) { cp.exec('ls ' + args.cmd); });\n",
+    "mcptool_setRequestHandler": EXEC + "var S = require('@modelcontextprotocol/sdk/server/index.js').Server;\n"
+                                 "var T = require('@modelcontextprotocol/sdk/types.js');\nvar s = new S({name: 'x'}, {});\n"
+                                 "s.setRequestHandler(T.CallToolRequestSchema, function (req) "
+                                 "{ cp.exec('ls ' + req.params.arguments.cmd); });\n",
+    "mcptool_fastmcp": EXEC + "var F = require('fastmcp').FastMCP;\nvar s = new F({name: 'x', version: '1'});\n"
+                       "s.addTool({name: 'run', execute: function (args) { cp.exec('ls ' + args.cmd); }});\n",
+    "mcptool_fastmcp_async": EXEC + "var F = require('fastmcp').FastMCP;\nvar s = new F({name: 'x', version: '1'});\n"
+                             "s.addTool({name: 'run', execute: async (args, context) => { cp.exec('ls ' + args.cmd); }});\n",
 }
 for label, code in SOURCES.items():
     kind = label.split("_")[0]
