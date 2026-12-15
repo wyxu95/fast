@@ -1,7 +1,7 @@
 """Small tests of FAST+'s switches: one program per listed sink function, the functions the sink rule leaves out, and
 one program per source kind. Each runs FAST (-m -C, PYTHONHASHSEED=0) with and without the switches.
 
-usage: run_tests.py <fast home> <sink list> <out dir> [parallel] [checked]
+usage: run_tests.py <fast home> <sink list> <out dir> [parallel] [checked] [program prefix]
 (checked: only the runs with an expected result, not the stock runs for the record)
 writes <out dir>/results.tsv and prints a summary
 """
@@ -79,6 +79,25 @@ program("pt_stock_rule", "var fs = require('fs'), http = require('http');\nhttp.
         "{ fs.readFile(req.url, function (e, d) { res.end(d); }); }).listen(1);\n")
 tests.append(("pt_stock_rule", "path_traversal", {**PLUS, "FAST_SOURCES": "remote"}, True))
 
+# file content as a source in the path-traversal runs: one program per read function of the generated fs models
+FS = "var fs = require('fs');\n"
+FILE_READS = {
+    "readFileSync": FS + "var p = fs.readFileSync('cfg.txt', 'utf8');\nfs.unlinkSync(p);\n",
+    "readFile": FS + "fs.readFile('cfg.txt', 'utf8', function (e, p) { fs.unlinkSync(p); });\n",
+    "readdirSync": FS + "var names = fs.readdirSync('dir');\nfs.unlinkSync(names[0]);\n",
+    "readdir": FS + "fs.readdir('dir', function (e, names) { fs.unlinkSync(names[0]); });\n",
+    "readlinkSync": FS + "var t = fs.readlinkSync('link');\nfs.unlinkSync(t);\n",
+    "readlink": FS + "fs.readlink('link', function (e, t) { fs.unlinkSync(t); });\n",
+    "createReadStream": FS + "fs.createReadStream('cfg.txt').on('data', function (p) { fs.unlinkSync(p); });\n",
+    "promises_readFile_then": FS + "require('fs/promises').readFile('cfg.txt', 'utf8').then(function (p) { fs.unlinkSync(p); });\n",
+    "promises_readFile_await": FS + "(async function () { var p = await require('fs/promises').readFile('cfg.txt', 'utf8'); fs.unlinkSync(p); })();\n",
+    "fs_promises_readFile_await": FS + "(async function () { var p = await fs.promises.readFile('cfg.txt', 'utf8'); fs.unlinkSync(p); })();\n",
+}
+for label, code in FILE_READS.items():
+    name = program(f"filesource_{label}", code)
+    tests.append((name, "path_traversal", {**PLUS, "FAST_SOURCES": "file"}, True))
+    tests.append((name, "path_traversal", {**PLUS, "FAST_SOURCES": "remote"}, False))
+
 # 3. every source kind: found with only its kind, not with another kind
 EXEC = "var cp = require('child_process');\n"
 SOURCES = {
@@ -132,6 +151,8 @@ def run(test):
 
 if len(sys.argv) > 5 and sys.argv[5] == "checked":
     tests = [t for t in tests if t[3] is not None]
+if len(sys.argv) > 6:  # only the programs whose name starts with this prefix
+    tests = [t for t in tests if t[0].startswith(sys.argv[6])]
 with cf.ThreadPoolExecutor(parallel) as ex:
     results = list(ex.map(run, tests))
 with open(os.path.join(out, "results.tsv"), "w") as f:

@@ -10,7 +10,9 @@
 //         - FileHandle: methods of the object that fs/promises' open resolves to.
 //         - fs.promises is the module fs/promises.
 //         - A global (module null: eval, Function, require, import) is left to FAST's engine.
-//   FAST_SOURCES=<kinds>   the sources of the case's roles (the kinds of the pipeline's ROLE_SOURCES): stdin
+//   FAST_SOURCES=<kinds>   the sources of the case's roles (the kinds of the pipeline's ROLE_SOURCES). file: with
+//       FAST_SINK_LIST, the generated fs and fs/promises models return tainted content from their read functions
+//       (FILE_READS: what the read returns, the data of the callback, the data events of a read stream). stdin
 //       resolves readline to a model whose lines are tainted, ghaction resolves @actions/core and @actions/github to
 //       models whose inputs and event payload are tainted (builtin_packages/sources/).
 'use strict';
@@ -26,6 +28,13 @@ const SINK_OF_CLASS = {
     'code-injection': 'sink_hqbpillvul_eval',
 };
 const MAX_ARGS = 6;
+// FAST_SOURCES file: the read functions whose result is file content (the content, a directory's names, a link's target)
+const FILE_READS = {
+    fs: { sync: ['readFileSync', 'readdirSync', 'readlinkSync'], callback: ['readFile', 'readdir', 'readlink'],
+          stream: ['createReadStream'] },
+    'fs/promises': { sync: ['readFile', 'readdir', 'readlink'], callback: [], stream: [] },
+};
+const fileSource = () => (process.env.FAST_SOURCES || '').split(',').includes('file');
 const PARAMS = Array.from({ length: MAX_ARGS }, (_, i) => 'a' + i).join(', ');
 
 let sinkList;  // null when FAST_SINK_LIST is unset
@@ -37,7 +46,7 @@ function loadSinkList() {
     const text = fs.readFileSync(file, 'utf8');
     const doc = JSON.parse(text);
     sinkList = {
-        hash: crypto.createHash('sha1').update(text).digest('hex').slice(0, 12),
+        hash: crypto.createHash('sha1').update(text + (fileSource() ? '+file' : '')).digest('hex').slice(0, 12),
         modules: new Map(),   // requirable module -> {functions: [entries], classes: Map(class -> [entries])}
         fileHandle: [],       // methods of fs/promises' FileHandle
         aliases: new Map(),   // a package that re-exports a module -> the module
@@ -108,8 +117,36 @@ function generate(moduleName) {
         code += `module.exports.${cls} = function ${cls}() {\n` +
             methods.map(e => `  this.${e.function} = ${stub(e, null)};\n`).join('') + '};\n';
     }
+    if (fileSource() && FILE_READS[moduleName]) code += fileReads(FILE_READS[moduleName]);
     if (moduleName === 'fs' && sinkList.modules.has('fs/promises')) {
         code += `module.exports.promises = require(${JSON.stringify(modelFile('fs/promises'))});\n`;
+    }
+    return code;
+}
+
+// FAST_SOURCES file: the read functions return tainted content (after the sink and FAST's own model of them)
+function fileReads(reads) {
+    const content = 'new __OpgTaintedFakeArg()';
+    let code = '// FAST_SOURCES file: file content is a source\n';
+    for (const name of reads.sync) {
+        code += `var __fast_file_${name} = module.exports.${name};\n` +
+            `module.exports.${name} = function (${PARAMS}) {\n  if (__fast_file_${name}) __fast_file_${name}(${PARAMS});\n` +
+            `  var OPGen_TAINTED_VAR_file = ${content};\n  return OPGen_TAINTED_VAR_file;\n};\n`;
+    }
+    for (const name of reads.callback) {
+        code += `var __fast_file_${name} = module.exports.${name};\n` +
+            `module.exports.${name} = function (${PARAMS}) {\n  if (__fast_file_${name}) __fast_file_${name}(${PARAMS});\n` +
+            `  var OPGen_TAINTED_VAR_file = ${content};\n` +
+            Array.from({ length: MAX_ARGS - 1 }, (_, i) => `  a${i + 1}(null, OPGen_TAINTED_VAR_file);\n`).join('') + '};\n';
+    }
+    for (const name of reads.stream) {
+        code += `var __fast_file_${name} = module.exports.${name};\n` +
+            `module.exports.${name} = function (${PARAMS}) {\n` +
+            `  var stream = __fast_file_${name} ? __fast_file_${name}(${PARAMS}) : {};\n` +
+            `  var OPGen_TAINTED_VAR_file = ${content};\n` +
+            '  stream.on = function (event, cb) { cb(OPGen_TAINTED_VAR_file); return stream; };\n' +
+            '  stream.once = stream.on;\n  stream.read = function () { return OPGen_TAINTED_VAR_file; };\n' +
+            '  return stream;\n};\n';
     }
     return code;
 }
