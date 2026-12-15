@@ -2,7 +2,8 @@
 one program per source kind. Each runs FAST (-m -C, PYTHONHASHSEED=0) with and without the switches.
 
 usage: run_tests.py <fast home> <sink list> <out dir> [parallel] [checked] [program prefix]
-(checked: only the runs with an expected result, not the stock runs for the record)
+(checked: only the runs with an expected result, not the stock runs for the record; the package list is packages.json
+next to the sink list)
 writes <out dir>/results.tsv and prints a summary
 """
 import concurrent.futures as cf
@@ -16,6 +17,10 @@ fast, sink_list, out = map(os.path.abspath, sys.argv[1:4])
 parallel = int(sys.argv[4]) if len(sys.argv) > 4 else 8
 TYPE = {"path-traversal": "path_traversal", "command-injection": "os_command", "code-injection": "code_exec"}
 PLUS = {"FAST_SINK_LIST": sink_list, "FAST_PT_ANY_SOURCE": "1"}
+packages = os.path.join(os.path.dirname(sink_list), "packages.json")
+with open(packages) as f:
+    package_doc = json.load(f)
+LISTED = {p for row in package_doc["sources"] for p in row["packages"]}
 os.makedirs(out, exist_ok=True)
 tests = []  # name, code, vul type, env, expected detection
 
@@ -58,14 +63,16 @@ ALIASES = [("alias_node_fs", "var m = require('node:fs');\nmodule.exports = func
            ("alias_fs_promises", "var m = require('fs');\nmodule.exports = function (x) { m.promises.writeFile(x, 'a'); };\n", "path-traversal"),
            ("alias_node_cp", "var m = require('node:child_process');\nmodule.exports = function (x) { m.exec(x); };\n", "command-injection"),
            ("alias_node_vm", "var m = require('node:vm');\nmodule.exports = function (x) { m.runInNewContext(x); };\n", "code-injection")]
-for target, packages in doc.get("reexports", {}).items():
-    for pkg in packages:
-        ALIASES.append((f"reexport_{pkg}", f"var m = require('{pkg}');\nmodule.exports = function (x) {{ m.writeFileSync(x, 'a'); }};\n",
-                        "path-traversal"))
 for name, code, cls in ALIASES:
     program(name, code)
     tests.append((name, TYPE[cls], {**PLUS, "FAST_SOURCES": "export"}, True))
     tests.append((name, TYPE[cls], {}, None))
+# the re-exporting packages of the package list: only with FAST_PACKAGES
+for target, pkgs in package_doc["reexports"].items():
+    for pkg in pkgs:
+        name = program(f"reexport_{pkg}", f"var m = require('{pkg}');\nmodule.exports = function (x) {{ m.writeFileSync(x, 'a'); }};\n")
+        tests.append((name, "path_traversal", {**PLUS, "FAST_SOURCES": "export", "FAST_PACKAGES": packages}, True))
+        tests.append((name, "path_traversal", {**PLUS, "FAST_SOURCES": "export"}, False))
 # 2. the functions that the sink rule leaves out: no report with the switches
 for fn in ["statSync", "lstatSync", "existsSync", "accessSync", "realpathSync", "chmodSync", "chownSync", "utimesSync"]:
     name = program(f"nosink_fs_{fn}", f"var m = require('fs');\nmodule.exports = function (x) {{ m.{fn}(x); }};\n")
@@ -110,8 +117,48 @@ SOURCES = {
     "stdin_readline": EXEC + "require('readline').createInterface({input: process.stdin})"
                       ".on('line', function (l) { cp.exec('ls ' + l); });\n",
     "file": EXEC + "var fs = require('fs');\ncp.exec('ls ' + fs.readFileSync('list.txt', 'utf8'));\n",
+    "vsplugin_config_get": EXEC + "var v = require('vscode');\ncp.exec('ls ' + v.workspace.getConfiguration('x').get('path'));\n",
+    "vsplugin_config_inspect": EXEC + "var v = require('vscode');\ncp.exec('ls ' + v.workspace.getConfiguration('x').inspect('path').workspaceValue);\n",
+    "vsplugin_open_document": EXEC + "var v = require('vscode');\n"
+                              "v.workspace.openTextDocument('f').then(function (d) { cp.exec('ls ' + d.getText()); });\n",
+    "vsplugin_active_editor": EXEC + "var v = require('vscode');\ncp.exec('ls ' + v.window.activeTextEditor.document.fileName);\n",
+    "vsplugin_on_save": EXEC + "var v = require('vscode');\nv.workspace.onDidSaveTextDocument(function (d) { cp.exec('ls ' + d.uri.fsPath); });\n",
+    "vsplugin_on_change": EXEC + "var v = require('vscode');\nv.workspace.onDidChangeTextDocument(function (e) { cp.exec('ls ' + e.document.getText()); });\n",
+    "vsplugin_fs_readfile": EXEC + "var v = require('vscode');\nv.workspace.fs.readFile('u').then(function (b) { cp.exec('ls ' + b); });\n",
+    "vsplugin_find_files": EXEC + "var v = require('vscode');\nv.workspace.findFiles('**').then(function (fs) { cp.exec('ls ' + fs[0].fsPath); });\n",
+    "vsplugin_uri_handler": EXEC + "var v = require('vscode');\nv.window.registerUriHandler({handleUri: function (uri) { cp.exec('ls ' + uri.query); }});\n",
+}
+# what jelly-taint's docs/sources-and-sinks.md names no source: not found even with its kind on
+NOT_SOURCES = {
+    "ghaction": [
+        ("ghaction_boolean_input", EXEC + "cp.exec('ls ' + require('@actions/core').getBooleanInput('x'));\n"),
+        ("ghaction_state", EXEC + "cp.exec('ls ' + require('@actions/core').getState('x'));\n"),
+        ("ghaction_context_ref", EXEC + "var g = require('@actions/github');\ncp.exec('ls ' + g.context.ref + g.context.sha + g.context.actor);\n"),
+        ("ghaction_context_repo", EXEC + "var g = require('@actions/github');\ncp.exec('ls ' + g.context.repo.repo + g.context.issue.number);\n"),
+        ("ghaction_payload_other_field", EXEC + "cp.exec('ls ' + require('@actions/github').context.payload.repository.name);\n"),
+    ],
+    "vsplugin": [
+        ("vsplugin_inspect_global", EXEC + "var v = require('vscode');\ncp.exec('ls ' + v.workspace.getConfiguration('x').inspect('p').globalValue);\n"),
+    ],
+}
+for kind, programs in NOT_SOURCES.items():
+    for label, code in programs:
+        name = program(f"notsource_{label}", code)
+        tests.append((name, "os_command", {"FAST_SOURCES": kind, "FAST_PACKAGES": packages}, False))
+
+# 4. the sources of third-party packages: only with FAST_PACKAGES, and only for a package that the list names
+PACKAGE_SOURCES = {
+    "mcptool_server_v2": EXEC + "var M = require('@modelcontextprotocol/server');\n"
+                         "var s = new M.McpServer({name: 'x', version: '1'});\n"
+                         "s.registerTool('run', {inputSchema: {}}, function (args) { cp.exec('ls ' + args.cmd); });\n",
+    "remote_fastify_get": EXEC + "var app = require('fastify')();\n"
+                          "app.get('/run', function (request, reply) { cp.exec('ls ' + request.query.dir); });\n",
     "ghaction": EXEC + "cp.exec('ls ' + require('@actions/core').getInput('dir'));\n",
-    "ghaction_payload": EXEC + "cp.exec('ls ' + require('@actions/github').context.payload.dir);\n",
+    "ghaction_payload": EXEC + "cp.exec('ls ' + require('@actions/github').context.payload.issue.title);\n",
+    "ghaction_multiline": EXEC + "cp.exec('ls ' + require('@actions/core').getMultilineInput('dirs')[0]);\n",
+    "ghaction_payload_head_ref": EXEC + "cp.exec('git checkout ' + require('@actions/github').context.payload.pull_request.head.ref);\n",
+    "ghaction_payload_commits": EXEC + "var c = require('@actions/github').context.payload.commits;\n"
+                                "c.forEach(function (x) { cp.exec('echo ' + x.message); });\n",
     "mcptool_tool": EXEC + "var M = require('@modelcontextprotocol/sdk/server/mcp.js');\n"
                     "var s = new M.McpServer({name: 'x', version: '1'});\n"
                     "s.tool('run', {cmd: 'z'}, function (args) { cp.exec('ls ' + args.cmd); });\n",
@@ -132,25 +179,27 @@ SOURCES = {
                           "app.use(function (r, res, next) { cp.exec('ls ' + r.headers.dir); next(); });\n",
     "remote_express_router": EXEC + "var router = require('express').Router();\n"
                              "router.put('/run/:dir', function (req, res) { cp.exec('ls ' + req.params.dir); });\n",
-    "remote_fastify_get_opts": EXEC + "var app = require('fastify')();\n"
-                               "app.get('/run', {schema: {}}, async function (request, reply) { cp.exec('ls ' + request.query.dir); });\n",
-    "remote_fastify_route": EXEC + "var app = require('fastify')();\n"
-                            "app.route({method: 'GET', url: '/run', handler: function (req, reply) { cp.exec('ls ' + req.query.dir); }});\n",
-    "remote_fastify_register": EXEC + "var app = require('fastify')();\n"
-                               "app.register(function (f, opts, done) { f.post('/run', function (req, reply) { cp.exec('ls ' + req.body.dir); }); done(); });\n",
     "remote_koa_use": EXEC + "var Koa = require('koa');\nvar app = new Koa();\n"
                       "app.use(async function (ctx, next) { cp.exec('ls ' + ctx.query.dir); });\n",
     "remote_koa_router": EXEC + "var Router = require('@koa/router');\nvar router = new Router();\n"
                          "router.get('/run', function (ctx) { cp.exec('ls ' + ctx.request.query.dir); });\n",
-    "remote_hapi_route": EXEC + "var Hapi = require('@hapi/hapi');\nvar server = Hapi.server({port: 1});\n"
-                         "server.route({method: 'GET', path: '/run', handler: function (request, h) { cp.exec('ls ' + request.query.dir); }});\n",
-    "remote_hapi_route_array": EXEC + "var Hapi = require('@hapi/hapi');\nvar server = Hapi.server({port: 1});\n"
-                               "server.route([{method: 'GET', path: '/run', handler: function (request, h) { cp.exec('ls ' + request.query.dir); }}]);\n",
-    "remote_hapi_options_handler": EXEC + "var Hapi = require('@hapi/hapi');\nvar server = new Hapi.Server({port: 1});\n"
-                                   "server.route({method: 'POST', path: '/run', options: {handler: function (request, h) { cp.exec('ls ' + request.payload.dir); }}});\n",
     "mcptool_fastmcp_async": EXEC + "var F = require('fastmcp').FastMCP;\nvar s = new F({name: 'x', version: '1'});\n"
                              "s.addTool({name: 'run', execute: async (args, context) => { cp.exec('ls ' + args.cmd); }});\n",
 }
+
+
+def required_package(code):
+    m = re.search(r"require\('((?:@[^/']+/)?[^/']+)", code.split("\n", 1)[1])
+    return m.group(1)
+
+
+for label, code in PACKAGE_SOURCES.items():
+    kind = label.split("_")[0]
+    name = program(f"package_{label}", code)
+    tests.append((name, "os_command", {"FAST_SOURCES": kind, "FAST_PACKAGES": packages}, required_package(code) in LISTED))
+    tests.append((name, "os_command", {"FAST_SOURCES": kind}, False))
+    tests.append((name, "os_command", {}, None))
+
 for label, code in SOURCES.items():
     kind = label.split("_")[0]
     other = "file" if kind != "file" else "remote"
@@ -169,7 +218,7 @@ def run(test):
     if not os.path.lexists(log):
         os.symlink(os.devnull, log)
     full_env = dict(os.environ, PYTHONPATH=fast, PYTHONHASHSEED="0", **env)
-    for k in ("FAST_SINK_LIST", "FAST_PT_ANY_SOURCE", "FAST_SOURCES"):
+    for k in ("FAST_SINK_LIST", "FAST_PT_ANY_SOURCE", "FAST_SOURCES", "FAST_PACKAGES"):
         if k not in env:
             full_env.pop(k, None)
     with open(os.path.join(work, "out.txt"), "w") as f:

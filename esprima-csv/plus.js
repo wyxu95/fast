@@ -2,7 +2,8 @@
 //
 //   FAST_SINK_LIST=<json file>   the project's sink list (evaluation-pipeline/misc/sinks.json): {"sinks": [{"module",
 //       "function", "class", "args": [positions] | "all", "new": true for a constructor}], "reexports": {"fs":
-//       ["fs-extra", ...]}}. A module of the list (also as node:<module>, or a package that re-exports it) resolves
+//       ["fs-extra", ...]}} (reexports: read from FAST_PACKAGES only). A module of the list (also as node:<module>, or
+//       a package of FAST_PACKAGES that re-exports it) resolves
 //       to a model generated in the run's folder, builtin_packages/_generated/<hash>/: FAST's own model of the
 //       module, if it has one, and for each listed function a model that calls the class's sink with the listed
 //       arguments (a function FAST models already keeps its model and calls the sink first).
@@ -13,10 +14,16 @@
 //   FAST_SOURCES=<kinds>   the sources of the case's roles (the kinds of the pipeline's ROLE_SOURCES). file: with
 //       FAST_SINK_LIST, the generated fs and fs/promises models return tainted content from their read functions
 //       (FILE_READS: what the read returns, the data of the callback, the data events of a read stream). stdin
-//       resolves readline to a model whose lines are tainted, ghaction resolves @actions/core and @actions/github to
-//       models whose inputs and event payload are tainted, remote resolves express, fastify, koa, koa-router,
-//       @koa/router and @hapi/hapi to models whose route handlers and middleware get a tainted request, mcptool resolves @modelcontextprotocol/sdk/server/* and
-//       fastmcp to models that call the tool handlers with tainted arguments (builtin_packages/sources/).
+//       resolves readline to a model whose lines are tainted, and vsplugin resolves vscode (the editor's API) to a model
+//       of the sources of jelly-taint's docs/sources-and-sinks.md (settings, documents, workspace files, external Uris).
+//   FAST_PACKAGES=<json file>   the third-party packages of the shared list (evaluation-pipeline/misc/packages.json,
+//       the pipeline's --packages listed); unset, FAST+ has no source or sink of a third-party package, and FAST's own
+//       package models stay. A model of builtin_packages/sources/ applies to a package that the list's "sources" name,
+//       for the kinds of FAST_SOURCES: express, koa and koa-router get a tainted request in their route handlers and
+//       middleware (remote), the MCP SDK and fastmcp call the tool handlers with tainted arguments (mcptool),
+//       @actions/core and @actions/github give the step inputs and the payload fields an event's sender writes
+//       (ghaction). The list's "reexports" ({"fs": ["fs-extra", "graceful-fs"]}) resolve to the generated model of the
+//       module (FAST_SINK_LIST): the functions they share with it.
 'use strict';
 
 const crypto = require('crypto');
@@ -73,7 +80,7 @@ function loadSinkList() {
             moduleOf(e.module).functions.push(e);
         }
     }
-    for (const [target, packages] of Object.entries(doc.reexports || {})) {
+    for (const [target, packages] of Object.entries(listedPackages().reexports)) {
         for (const p of packages) sinkList.aliases.set(p, target);
     }
     return sinkList;
@@ -173,28 +180,49 @@ function sinkModel(moduleName) {
     return list.modules.has(name) ? modelFile(name) : null;
 }
 
+// Node.js and the editor: always, for their kinds
 const SOURCE_MODELS = {
     readline: ['stdin', 'readline.js'],
-    '@actions/core': ['ghaction', 'actions-core.js'],
-    '@actions/github': ['ghaction', 'actions-github.js'],
-    fastmcp: ['mcptool', 'fastmcp.js'],
-    // remote: the web frameworks, whose route handlers and middleware get a tainted request
+    vscode: ['vsplugin', 'vscode.js'],
+};
+// third-party packages: only those that FAST_PACKAGES lists
+const PACKAGE_MODELS = {
     express: ['remote', 'express.js'],
-    fastify: ['remote', 'fastify.js'],
     koa: ['remote', 'koa.js'],
     'koa-router': ['remote', 'koa-router.js'],
     '@koa/router': ['remote', 'koa-router.js'],
-    '@hapi/hapi': ['remote', 'hapi.js'],
-    hapi: ['remote', 'hapi.js'],
+    fastmcp: ['mcptool', 'fastmcp.js'],
+    '@actions/core': ['ghaction', 'actions-core.js'],
+    '@actions/github': ['ghaction', 'actions-github.js'],
 };
-// the MCP SDK's server modules (@modelcontextprotocol/sdk/server/mcp.js, index.js, stdio.js, ...)
-const MCP_SDK_SERVER = '@modelcontextprotocol/sdk/server';
+// the MCP SDK's server modules (@modelcontextprotocol/sdk/server/mcp.js, index.js, stdio.js, ...; the package
+// @modelcontextprotocol/server of the SDK's version 2)
+const MCP_SERVERS = { '@modelcontextprotocol/sdk': '@modelcontextprotocol/sdk/server', '@modelcontextprotocol/server': '@modelcontextprotocol/server' };
+
+let packageList;
+
+// FAST_PACKAGES: {sources: the packages named by the list's sources, reexports}; both empty when it is unset
+function listedPackages() {
+    if (packageList) return packageList;
+    const file = process.env.FAST_PACKAGES;
+    const doc = file ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+    const sources = new Set();
+    for (const row of doc.sources || []) for (const p of row.packages) sources.add(p);
+    return (packageList = { sources: sources, reexports: doc.reexports || {} });
+}
 
 // the source model of a module for the enabled kinds, or null
 function sourceModel(moduleName) {
     if (!process.env.FAST_SOURCES) return null;
     const name = moduleName.startsWith('node:') ? moduleName.slice('node:'.length) : moduleName;
-    const model = SOURCE_MODELS[name] || (name.startsWith(MCP_SDK_SERVER) ? ['mcptool', 'mcp-sdk.js'] : null);
+    let model = SOURCE_MODELS[name];
+    if (!model) {
+        const listed = listedPackages().sources;
+        if (listed.has(name)) model = PACKAGE_MODELS[name];
+        for (const p in MCP_SERVERS) {
+            if (listed.has(p) && name.startsWith(MCP_SERVERS[p])) model = ['mcptool', 'mcp-sdk.js'];
+        }
+    }
     if (!model || !process.env.FAST_SOURCES.split(',').includes(model[0])) return null;
     return path.join(PACKAGES, 'sources', model[1]);
 }

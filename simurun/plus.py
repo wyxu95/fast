@@ -2,16 +2,21 @@
 
 FAST_SOURCES=<kinds>   the sources of the case's roles, as the evaluation pipeline's ROLE_SOURCES names them:
     export        the parameters of the exported functions, called with tainted arguments in module mode (-m)
-    remote        the requests of the http, https, net and express models, and with FAST_SOURCES the route handlers
-                  and middleware of express, fastify, koa, koa-router and hapi (builtin_packages/sources/); FAST's
-                  own path-traversal rule, which knows a request by its variable's name, needs remote
+    remote        the requests of FAST's http, https, net and express models; with FAST_PACKAGES, the route
+                  handlers and middleware of express, koa and koa-router as the list names them
+                  (builtin_packages/sources/); FAST's own path-traversal rule, which knows a request by its
+                  variable's name, needs remote
     commandargs   process.argv (and the yargs model)
     environment   process.env
     stdin         process.stdin, and the lines of readline (builtin_packages/sources/readline.js)
     file          the content that fs.readFile and fs.readFileSync return
-    ghaction      the inputs of @actions/core and the event payload of @actions/github (builtin_packages/sources/)
-    mcptool       the arguments of an MCP server's tool handlers: @modelcontextprotocol/sdk/server/* (McpServer.tool,
-                  registerTool, Server.setRequestHandler) and fastmcp (FastMCP.addTool) (builtin_packages/sources/)
+    vsplugin      as jelly-taint's docs/sources-and-sinks.md: vscode settings (get, inspect), documents (and their
+                  listeners), workspace.fs.readFile, findFiles and registerUriHandler Uris
+                  (builtin_packages/sources/vscode.js)
+    ghaction      only with FAST_PACKAGES: @actions/core getInput and getMultilineInput, the fields of @actions/github
+                  context.payload that an event's sender writes (builtin_packages/sources/)
+    mcptool       only with FAST_PACKAGES: the arguments of an MCP server's tool handlers: the MCP SDK's server
+                  modules (McpServer.tool, registerTool, Server.setRequestHandler) and fastmcp (FastMCP.addTool)
   A kind that is not listed taints nothing; the process object is no longer tainted as a whole.
 FAST_PT_ANY_SOURCE=1   path traversal is also any source that reaches the path of an fs function
     (sink_hqbpillvul_fs_read of FAST's fs model, sink_hqbpillvul_fs_path of FAST_SINK_LIST's models), with no
@@ -20,7 +25,7 @@ FAST_ROBUST_BUILTINS=1  two crashes of FAST's Python models of builtins: a model
     without an argument) gives no result, as FAST already does for a TypeError of a model, instead of ending the run;
     Object.values and Object.entries of a wildcard object no longer return a list inside their list of objects (which
     ended the run with "unhashable type: 'list'").
-FAST_SINK_LIST is a switch of the module resolver (esprima-csv/plus.js).
+FAST_SINK_LIST and FAST_PACKAGES are switches of the module resolver (esprima-csv/plus.js).
 """
 import os
 
@@ -39,8 +44,8 @@ def enabled(kind):
 # the models whose __OpgTaintedFakeArg values are a source kind
 MODEL_KINDS = {'http.js': 'remote', 'https.js': 'remote', 'net.js': 'remote', 'express.js': 'remote',
                'readline.js': 'stdin', 'actions-core.js': 'ghaction', 'actions-github.js': 'ghaction',
-               'mcp-sdk.js': 'mcptool', 'fastmcp.js': 'mcptool',
-               'fastify.js': 'remote', 'koa.js': 'remote', 'koa-router.js': 'remote', 'hapi.js': 'remote'}
+               'vscode.js': 'vsplugin', 'mcp-sdk.js': 'mcptool', 'fastmcp.js': 'mcptool',
+               'koa.js': 'remote', 'koa-router.js': 'remote'}
 
 
 def model_taints(file_path):
