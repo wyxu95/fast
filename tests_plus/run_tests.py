@@ -158,16 +158,67 @@ NATIVES = {
 NATIVE_STATEMENTS = {
     "Promise_all": "Promise.all([t]).then(function (xs) { cp.exec(xs[0]); });",
     "Promise_all_promise": "Promise.all([Promise.resolve(t)]).then(function (xs) { cp.exec(xs[0]); });",
+    # an unknown object (the result of a package that is not loaded) keeps FAST's own model
+    "Object_values_unknown": "var q = require('some-package');\n  "
+                             "Object.values(q.get(t)).forEach(function (v) { cp.exec('ls ' + v); });",
+    "Object_entries_unknown": "var q = require('some-package');\n  "
+                              "Object.entries(q.get(t)).forEach(function (e) { cp.exec('ls ' + e[1]); });",
 }
 NOT_NATIVE = {"JSON_stringify_constant": "'ls ' + JSON.stringify({a: 1})", "URL_constant": "new URL('http://x/a').pathname"}
 for label, expr in list(NATIVES.items()) + list(NOT_NATIVE.items()):
     NATIVE_STATEMENTS[label] = f"cp.exec({expr});"
 for label, statement in NATIVE_STATEMENTS.items():
     name = program(f"native_{label}", EXEC + f"module.exports = function (t) {{\n  {statement}\n}};\n")
-    tests.append((name, "os_command", {**PLUS, "FAST_SOURCES": "export", "FAST_NATIVE_MODELS": "1"}, label not in NOT_NATIVE))
+    # an unknown object goes to FAST's own model, which needs FAST_ROBUST_BUILTINS (on in FAST+)
+    robust = {"FAST_ROBUST_BUILTINS": "1"} if label.endswith("_unknown") else {}
+    tests.append((name, "os_command", {**PLUS, "FAST_SOURCES": "export", "FAST_NATIVE_MODELS": "1", **robust},
+                  label not in NOT_NATIVE))
     tests.append((name, "os_command", {**PLUS, "FAST_SOURCES": "export"}, None))
 
-# 4. the sources of third-party packages: only with FAST_PACKAGES, and only for a package that the list names
+# 6. FAST_IMPORT_HELPERS: a sink call through the import helpers of compiled TypeScript and Babel code, from
+# process.argv[2]; found with the switch (stock FAST and FAST+ without it miss them: the call is no call of FAST's model)
+STAR = ('var __importStar = (this && this.__importStar) || function (mod) { if (mod && mod.__esModule) return mod; '
+        'var result = {}; if (mod != null) for (var k in mod) if (k !== "default" && Object.prototype.hasOwnProperty.call(mod, k)) '
+        'result[k] = mod[k]; result["default"] = mod; return result; };\n')
+DEFAULT = ('var __importDefault = (this && this.__importDefault) || function (mod) { '
+           'return (mod && mod.__esModule) ? mod : { "default": mod }; };\n')
+HELPER_FORMS = {
+    "importStar_member": ("os_command", STAR + 'const cp_1 = __importStar(require("child_process"));\ncp_1.execSync(process.argv[2]);\n'),
+    "importStar_comma": ("os_command", STAR + 'const cp_1 = __importStar(require("child_process"));\n(0, cp_1.execSync)(process.argv[2]);\n'),
+    "importStar_fs": ("path_traversal", STAR + 'const fs_1 = __importStar(require("fs"));\n(0, fs_1.readFileSync)(process.argv[2]);\n'),
+    "importStar_node_fs": ("path_traversal", STAR + 'const fs_1 = __importStar(require("node:fs"));\n(0, fs_1.readFileSync)(process.argv[2]);\n'),
+    "importStar_default": ("path_traversal", STAR + 'const fs_1 = __importStar(require("fs"));\nfs_1.default.readFileSync(process.argv[2]);\n'),
+    "importDefault": ("path_traversal", DEFAULT + 'const fs_1 = __importDefault(require("fs"));\nfs_1.default.readFileSync(process.argv[2]);\n'),
+    "tslib_importDefault": ("path_traversal", 'const tslib_1 = require("tslib");\nconst fs_1 = tslib_1.__importDefault(require("fs"));\n'
+                            'fs_1.default.readFileSync(process.argv[2]);\n'),
+    "tslib_importStar": ("os_command", 'const tslib_1 = require("tslib");\nconst cp_1 = tslib_1.__importStar(require("child_process"));\n'
+                         'cp_1.execSync(process.argv[2]);\n'),
+    "babel_interopRequireDefault": ("path_traversal", 'function _interopRequireDefault(obj) { return obj && obj.__esModule ? obj : { default: obj }; }\n'
+                                    'var _fs = _interopRequireDefault(require("fs"));\n_fs.default.readFileSync(process.argv[2]);\n'),
+    "babel_interopRequireWildcard": ("os_command", 'function _interopRequireWildcard(obj) { if (obj && obj.__esModule) return obj; var n = {}; '
+                                     'for (var k in obj) n[k] = obj[k]; n.default = obj; return n; }\n'
+                                     'var cp = _interopRequireWildcard(require("child_process"));\ncp.execSync(process.argv[2]);\n'),
+}
+for label, (vtype, code) in HELPER_FORMS.items():
+    name = program(f"helper_{label}", '"use strict";\n' + code)
+    tests.append((name, vtype, {**PLUS, "FAST_SOURCES": "commandargs", "FAST_IMPORT_HELPERS": "1"}, True))
+    tests.append((name, vtype, {**PLUS, "FAST_SOURCES": "commandargs"}, None))
+
+# 7. the exported functions run for every role, with tainted arguments only with export: the code inside them runs
+EXPORTED = [
+    ("export_server", "remote", True, EXEC + "var http = require('http');\n"
+     "module.exports = function start(port) {\n"
+     "  http.createServer(function (req, res) { cp.exec('ls ' + req.url); res.end(); }).listen(port);\n};\n"),
+    ("export_activate", "vsplugin", True, EXEC + "var vscode = require('vscode');\n"
+     "exports.activate = function (context) { cp.exec('ls ' + vscode.workspace.getConfiguration('x').get('dir')); };\n"),
+    ("export_param_untainted", "remote", False, EXEC + "module.exports = function (x) { cp.exec('ls ' + x); };\n"),
+]
+for label, kind, expected, code in EXPORTED:
+    name = program(f"exported_{label}", code)
+    tests.append((name, "os_command", {"FAST_SOURCES": kind}, expected))
+
+# 4. the sources of third-party packages: the MCP SDK, fastmcp and the GitHub Action packages always (kinds mcptool and
+# ghaction); the others only with FAST_PACKAGES, and only for a package that the list names
 PACKAGE_SOURCES = {
     "mcptool_server_v2": EXEC + "var M = require('@modelcontextprotocol/server');\n"
                          "var s = new M.McpServer({name: 'x', version: '1'});\n"
@@ -217,8 +268,9 @@ def required_package(code):
 for label, code in PACKAGE_SOURCES.items():
     kind = label.split("_")[0]
     name = program(f"package_{label}", code)
-    tests.append((name, "os_command", {"FAST_SOURCES": kind, "FAST_PACKAGES": packages}, required_package(code) in LISTED))
-    tests.append((name, "os_command", {"FAST_SOURCES": kind}, False))
+    always = kind in ("mcptool", "ghaction")
+    tests.append((name, "os_command", {"FAST_SOURCES": kind, "FAST_PACKAGES": packages}, always or required_package(code) in LISTED))
+    tests.append((name, "os_command", {"FAST_SOURCES": kind}, always))
     tests.append((name, "os_command", {}, None))
 
 for label, code in SOURCES.items():
@@ -239,7 +291,8 @@ def run(test):
     if not os.path.lexists(log):
         os.symlink(os.devnull, log)
     full_env = dict(os.environ, PYTHONPATH=fast, PYTHONHASHSEED="0", **env)
-    for k in ("FAST_SINK_LIST", "FAST_PT_ANY_SOURCE", "FAST_SOURCES", "FAST_PACKAGES", "FAST_NATIVE_MODELS"):
+    for k in ("FAST_SINK_LIST", "FAST_PT_ANY_SOURCE", "FAST_SOURCES", "FAST_PACKAGES", "FAST_NATIVE_MODELS",
+              "FAST_IMPORT_HELPERS", "FAST_ROBUST_BUILTINS"):
         if k not in env:
             full_env.pop(k, None)
     with open(os.path.join(work, "out.txt"), "w") as f:

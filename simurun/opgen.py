@@ -3854,8 +3854,6 @@ def get_module_exports(G, file_path):
     return module_exports_objs, ast_node
 
 def run_exported_functions(G, module_exports_objs, extra, file_path):
-    if not plus.enabled('export'):  # FAST_SOURCES without export: no exported function is a source
-        return
     # In module mode, file stack:
     # [stdin/helper file, entry file, ...]
     # Because files will be popped before run_exported_functions starts,
@@ -4025,7 +4023,7 @@ def run_exported_functions(G, module_exports_objs, extra, file_path):
             #     extra=extra, is_new=True, mark_fake_args=True)
             returned_objs, newed_objs, used_objs, func_run, func_skipped = \
                 call_func_obj(G, obj, extra=extra, is_new=True,
-                    mark_fake_args=True, dont_skip=True)
+                    mark_fake_args=plus.enabled('export'), dont_skip=True)
             returned_result = NodeHandleResult(obj_nodes=list(returned_objs),
                 used_objs=list(used_objs), terminated=func_skipped)
         else:
@@ -4036,7 +4034,7 @@ def run_exported_functions(G, module_exports_objs, extra, file_path):
             #     extra=extra, mark_fake_args=True)
             returned_objs, newed_objs, used_objs, func_run, func_skipped = \
                 call_func_obj(G, obj, _this=NodeHandleResult(obj_nodes=[parent_obj]),
-                extra=extra, mark_fake_args=True, dont_skip=True)
+                extra=extra, mark_fake_args=plus.enabled('export'), dont_skip=True)
             returned_result = NodeHandleResult(obj_nodes=list(returned_objs),
                 used_objs=list(used_objs), terminated=func_skipped)
         G.set_node_attr(obj, ('init_run', "True"))

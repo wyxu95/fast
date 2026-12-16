@@ -16,13 +16,15 @@
 //       (FILE_READS: what the read returns, the data of the callback, the data events of a read stream). stdin
 //       resolves readline to a model whose lines are tainted, and vsplugin resolves vscode (the editor's API) to a model
 //       of the sources of jelly-taint's docs/sources-and-sinks.md (settings, documents, workspace files, external Uris).
+//   FAST_IMPORT_HELPERS=1   (main.js, import-helpers.js) the import helpers of compiled TypeScript and Babel code on
+//       require('<literal>') give the module itself.
 //   FAST_PACKAGES=<json file>   the third-party packages of the shared list (evaluation-pipeline/misc/packages.json,
-//       the pipeline's --packages listed); unset, FAST+ has no source or sink of a third-party package, and FAST's own
-//       package models stay. A model of builtin_packages/sources/ applies to a package that the list's "sources" name,
-//       for the kinds of FAST_SOURCES: express, koa and koa-router get a tainted request in their route handlers and
-//       middleware (remote), the MCP SDK and fastmcp call the tool handlers with tainted arguments (mcptool),
-//       @actions/core and @actions/github give the step inputs and the payload fields an event's sender writes
-//       (ghaction). The list's "reexports" ({"fs": ["fs-extra", "graceful-fs"]}) resolve to the generated model of the
+//       the pipeline's --packages listed); unset, FAST+ has no source or sink of a third-party package but those of the
+//       roles action and mcp, and FAST's own package models stay. Always, for the kinds of FAST_SOURCES: the MCP SDK
+//       and fastmcp call the tool handlers with tainted arguments (mcptool), @actions/core and @actions/github give the
+//       step inputs and the payload fields an event's sender writes (ghaction). With FAST_PACKAGES, a model of
+//       builtin_packages/sources/ also applies to a package that the list's "sources" name: express, koa and
+//       koa-router get a tainted request in their route handlers and middleware (remote). The list's "reexports" ({"fs": ["fs-extra", "graceful-fs"]}) resolve to the generated model of the
 //       module (FAST_SINK_LIST): the functions they share with it.
 'use strict';
 
@@ -180,10 +182,14 @@ function sinkModel(moduleName) {
     return list.modules.has(name) ? modelFile(name) : null;
 }
 
-// Node.js and the editor: always, for their kinds
+// always, for their kinds: Node.js, the editor's API, and the platforms of the roles action and mcp (the user's
+// decision, 2026-12-16: the step inputs of a GitHub Action and the arguments of MCP tools are sources of FAST+)
 const SOURCE_MODELS = {
     readline: ['stdin', 'readline.js'],
     vscode: ['vsplugin', 'vscode.js'],
+    fastmcp: ['mcptool', 'fastmcp.js'],
+    '@actions/core': ['ghaction', 'actions-core.js'],
+    '@actions/github': ['ghaction', 'actions-github.js'],
 };
 // third-party packages: only those that FAST_PACKAGES lists
 const PACKAGE_MODELS = {
@@ -191,9 +197,6 @@ const PACKAGE_MODELS = {
     koa: ['remote', 'koa.js'],
     'koa-router': ['remote', 'koa-router.js'],
     '@koa/router': ['remote', 'koa-router.js'],
-    fastmcp: ['mcptool', 'fastmcp.js'],
-    '@actions/core': ['ghaction', 'actions-core.js'],
-    '@actions/github': ['ghaction', 'actions-github.js'],
 };
 // the MCP SDK's server modules (@modelcontextprotocol/sdk/server/mcp.js, index.js, stdio.js, ...; the package
 // @modelcontextprotocol/server of the SDK's version 2)
@@ -220,7 +223,7 @@ function sourceModel(moduleName) {
         const listed = listedPackages().sources;
         if (listed.has(name)) model = PACKAGE_MODELS[name];
         for (const p in MCP_SERVERS) {
-            if (listed.has(p) && name.startsWith(MCP_SERVERS[p])) model = ['mcptool', 'mcp-sdk.js'];
+            if (name.startsWith(MCP_SERVERS[p])) model = ['mcptool', 'mcp-sdk.js'];
         }
     }
     if (!model || !process.env.FAST_SOURCES.split(',').includes(model[0])) return null;

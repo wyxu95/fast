@@ -28,6 +28,9 @@ const babelLower = BABEL ? require('./babel-lower') : null;
 // conversion stops on them and the switches make FAST read files that it never reached before
 const modernize = MODERN_PARSER || ESM || BABEL ? require('./modernize') : null;
 const esm = ESM ? require('./esm') : null;
+// FAST_IMPORT_HELPERS: __importStar/__importDefault (TypeScript) and _interopRequireWildcard/_interopRequireDefault
+// (Babel) of require('<literal>') give the module itself (import-helpers.js); other files keep their tree
+const importHelpers = process.env.FAST_IMPORT_HELPERS ? require('./import-helpers') : null;
 const os = require('os');
 const ansicolor = require('ansicolor').nice;
 const Readable = require('stream').Readable;
@@ -3192,6 +3195,7 @@ function analyze(filePath, parentNodeId) {
         }
         if ((MODERN_PARSER || ESM || BABEL) && root) root = modernize.fillHoles(root);
         if (ESM && root) root = esm(root, ESM_LAZY);
+        if (importHelpers && root) root = importHelpers(root);
         if (root.errors && root.errors.length > 0) {
             console.log('Errors occurred when generating AST:'.lightRed.inverse);
             for (err of root.errors) {

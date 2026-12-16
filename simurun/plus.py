@@ -1,7 +1,9 @@
 """FAST+ switches of the analysis, all off unless their environment variable is set (stock FAST otherwise):
 
 FAST_SOURCES=<kinds>   the sources of the case's roles, as the evaluation pipeline's ROLE_SOURCES names them:
-    export        the parameters of the exported functions, called with tainted arguments in module mode (-m)
+    export        the parameters of the exported functions: in module mode (-m) FAST runs every exported function, with
+                  tainted arguments only with export, so that the code inside runs for every role (a server it
+                  starts, an extension's activate)
     remote        the requests of FAST's http, https, net and express models; with FAST_PACKAGES, the route
                   handlers and middleware of express, koa and koa-router as the list names them
                   (builtin_packages/sources/); FAST's own path-traversal rule, which knows a request by its
@@ -13,10 +15,10 @@ FAST_SOURCES=<kinds>   the sources of the case's roles, as the evaluation pipeli
     vsplugin      as jelly-taint's docs/sources-and-sinks.md: vscode settings (get, inspect), documents (and their
                   listeners), workspace.fs.readFile, findFiles and registerUriHandler Uris
                   (builtin_packages/sources/vscode.js)
-    ghaction      only with FAST_PACKAGES: @actions/core getInput and getMultilineInput, the fields of @actions/github
-                  context.payload that an event's sender writes (builtin_packages/sources/)
-    mcptool       only with FAST_PACKAGES: the arguments of an MCP server's tool handlers: the MCP SDK's server
-                  modules (McpServer.tool, registerTool, Server.setRequestHandler) and fastmcp (FastMCP.addTool)
+    ghaction      @actions/core getInput and getMultilineInput, the fields of @actions/github context.payload that an
+                  event's sender writes (builtin_packages/sources/)
+    mcptool       the arguments of an MCP server's tool handlers: the MCP SDK's server modules (McpServer.tool,
+                  registerTool, Server.setRequestHandler) and fastmcp (FastMCP.addTool)
   A kind that is not listed taints nothing; the process object is no longer tainted as a whole.
 FAST_PT_ANY_SOURCE=1   path traversal is also any source that reaches the path of an fs function
     (sink_hqbpillvul_fs_read of FAST's fs model, sink_hqbpillvul_fs_path of FAST_SINK_LIST's models), with no
@@ -27,7 +29,8 @@ FAST_ROBUST_BUILTINS=1  two crashes of FAST's Python models of builtins: a model
     ended the run with "unhashable type: 'list'").
 FAST_NATIVE_MODELS=1  models of native functions that FAST lacks or that lose the value (modeled_js_builtins.py
     setup_native_models, modeled_builtin_modules.py): String(x) returns x (FAST's String returned `this`); Array.from;
-    Object.fromEntries; Object.values and Object.entries (in order, with the data flow from the object); concat (an
+    Object.fromEntries; Object.values and Object.entries (in order, with the data flow from the object; an unknown
+    object goes to FAST's own model); concat (an
     empty array, an argument that is no array); JSON.stringify of an object (its properties' values); Promise.all;
     util.format with any format (FAST's model dropped the argument of a specifier); path.format; the global URL. A
     model of a function FAST models already takes the place of FAST's; the new functions get node ids of their own

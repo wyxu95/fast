@@ -125,20 +125,26 @@ def own_properties(G: Graph, objs):
 def object_values_plus(G: Graph, caller_ast, extra, _, obj=NodeHandleResult(), *args):
     """Object.values: an array of the values, in order (FAST's model counted the skipped properties)"""
     objs = to_obj_nodes(G, obj, caller_ast)
+    unknown = [o for o in objs if G.get_node_attr(o).get('code') == wildcard]  # FAST's model knows unknown objects
+    objs = [o for o in objs if o not in unknown]
     values = [v for _, v in own_properties(G, objs)]
     arr = to_og_array(G, values, [[{} for _ in v] for v in values], caller_ast)
-    return NodeHandleResult(obj_nodes=[arr], used_objs=objs)
+    extra_objs = object_values(G, caller_ast, extra, _, NodeHandleResult(obj_nodes=unknown)).obj_nodes if unknown else []
+    return NodeHandleResult(obj_nodes=[arr] + extra_objs, used_objs=objs + unknown)
 
 
 def object_entries_plus(G: Graph, caller_ast, extra, _, obj=NodeHandleResult(), *args):
     """Object.entries: an array of [key, value] pairs"""
     objs = to_obj_nodes(G, obj, caller_ast)
+    unknown = [o for o in objs if G.get_node_attr(o).get('code') == wildcard]  # FAST's model knows unknown objects
+    objs = [o for o in objs if o not in unknown]
     pairs = []
     for name, values in own_properties(G, objs):
         key = G.add_obj_node(caller_ast, 'string', name)
         pairs.append([to_og_array(G, [[key], values], [[{}], [{} for _ in values]], caller_ast)])
     arr = to_og_array(G, pairs, [[{}] for _ in pairs], caller_ast)
-    return NodeHandleResult(obj_nodes=[arr], used_objs=objs)
+    extra_objs = object_entries(G, caller_ast, extra, _, NodeHandleResult(obj_nodes=unknown)).obj_nodes if unknown else []
+    return NodeHandleResult(obj_nodes=[arr] + extra_objs, used_objs=objs + unknown)
 
 
 def array_p_concat_plus(G: Graph, caller_ast, extra, this=NodeHandleResult(), *args):
