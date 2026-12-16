@@ -93,8 +93,16 @@ def read_file_sync(G: Graph, caller_ast, extra, _, path=NodeHandleResult(),
 def setup_util(G: Graph):
     module_exports = G.add_obj_node()
     # G.add_blank_func_as_prop('promisify', module_exports, util_promisify)
-    G.add_blank_func_as_prop('format', module_exports, util_format)
+    G.add_blank_func_as_prop('format', module_exports, util_format_plus if plus.NATIVE_MODELS else util_format)
     return module_exports
+
+
+def util_format_plus(G: Graph, caller_ast, extra, _, *args):
+    """FAST_NATIVE_MODELS: util.format: a string made of the format and every argument"""
+    result = G.add_obj_node(caller_ast, 'string', wildcard)
+    used_objs = list(chain(*(to_obj_nodes(G, a, caller_ast) for a in args)))
+    add_contributes_to(G, used_objs, result)
+    return NodeHandleResult(obj_nodes=[result], used_objs=used_objs)
 
 
 def util_promisify(G: Graph, caller_ast, extra, _, func=NodeHandleResult()):
@@ -210,7 +218,20 @@ def util_format(G: Graph, caller_ast, extra, _, fmt=NodeHandleResult(), *args):
 def setup_path(G: Graph):
     module_exports = G.add_obj_node()
     G.add_blank_func_as_prop('join', module_exports, path_join)
+    if plus.NATIVE_MODELS:
+        plus.new_ids(G, lambda: G.add_blank_func_as_prop('format', module_exports, path_format))
     return module_exports
+
+
+def path_format(G: Graph, caller_ast, extra, _, path_object=NodeHandleResult(), *args):
+    """FAST_NATIVE_MODELS: path.format: a string made of root, dir, base, name and ext"""
+    result = G.add_obj_node(caller_ast, 'string', wildcard)
+    used_objs = []
+    for obj in to_obj_nodes(G, path_object, caller_ast):
+        for field in ['root', 'dir', 'base', 'name', 'ext']:
+            used_objs.extend(G.get_prop_obj_nodes(obj, field))
+    add_contributes_to(G, used_objs, result)
+    return NodeHandleResult(obj_nodes=[result], used_objs=used_objs)
 
 
 def path_join(G: Graph, caller_ast, extra, _, *paths):

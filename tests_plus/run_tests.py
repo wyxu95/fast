@@ -146,6 +146,27 @@ for kind, programs in NOT_SOURCES.items():
         name = program(f"notsource_{label}", code)
         tests.append((name, "os_command", {"FAST_SOURCES": kind, "FAST_PACKAGES": packages}, False))
 
+# 5. FAST_NATIVE_MODELS: an exported parameter t passes one native function and reaches exec
+NATIVES = {
+    "String_call": "String(t)", "String_buffer": "String(Buffer.from(t))",
+    "Array_from": "Array.from([t])[0]", "array_concat": "[].concat([t])[0]", "array_concat_value": "[].concat(t)[0]",
+    "Object_fromEntries": "Object.fromEntries([['a', t]]).a", "Object_values": "Object.values({a: t})[0]",
+    "Object_entries": "Object.entries({a: t})[0][1]", "JSON_roundtrip": "JSON.parse(JSON.stringify({a: t})).a",
+    "util_format": "require('util').format('%s', t)", "path_format": "require('path').format({dir: t, base: 'x'})",
+    "URL_pathname": "new URL(t).pathname", "URL_href": "new URL(t).href",
+}
+NATIVE_STATEMENTS = {
+    "Promise_all": "Promise.all([t]).then(function (xs) { cp.exec(xs[0]); });",
+    "Promise_all_promise": "Promise.all([Promise.resolve(t)]).then(function (xs) { cp.exec(xs[0]); });",
+}
+NOT_NATIVE = {"JSON_stringify_constant": "'ls ' + JSON.stringify({a: 1})", "URL_constant": "new URL('http://x/a').pathname"}
+for label, expr in list(NATIVES.items()) + list(NOT_NATIVE.items()):
+    NATIVE_STATEMENTS[label] = f"cp.exec({expr});"
+for label, statement in NATIVE_STATEMENTS.items():
+    name = program(f"native_{label}", EXEC + f"module.exports = function (t) {{\n  {statement}\n}};\n")
+    tests.append((name, "os_command", {**PLUS, "FAST_SOURCES": "export", "FAST_NATIVE_MODELS": "1"}, label not in NOT_NATIVE))
+    tests.append((name, "os_command", {**PLUS, "FAST_SOURCES": "export"}, None))
+
 # 4. the sources of third-party packages: only with FAST_PACKAGES, and only for a package that the list names
 PACKAGE_SOURCES = {
     "mcptool_server_v2": EXEC + "var M = require('@modelcontextprotocol/server');\n"
@@ -218,7 +239,7 @@ def run(test):
     if not os.path.lexists(log):
         os.symlink(os.devnull, log)
     full_env = dict(os.environ, PYTHONPATH=fast, PYTHONHASHSEED="0", **env)
-    for k in ("FAST_SINK_LIST", "FAST_PT_ANY_SOURCE", "FAST_SOURCES", "FAST_PACKAGES"):
+    for k in ("FAST_SINK_LIST", "FAST_PT_ANY_SOURCE", "FAST_SOURCES", "FAST_PACKAGES", "FAST_NATIVE_MODELS"):
         if k not in env:
             full_env.pop(k, None)
     with open(os.path.join(work, "out.txt"), "w") as f:

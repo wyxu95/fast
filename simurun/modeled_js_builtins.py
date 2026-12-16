@@ -50,6 +50,171 @@ def setup_js_builtins(G: Graph):
         '__opgMarkTaintedFakeArg', scope=G.BASE_SCOPE, python_func=opg_mark_tainted_fake_arg)
     G.builtin_constructors.append(opg_tainted_fake_arg_cons)
     G.add_blank_func_to_scope('__opgCombine', scope=G.BASE_SCOPE, python_func=opg_combine)
+    if plus.NATIVE_MODELS:
+        setup_native_models(G)
+
+
+# FAST_NATIVE_MODELS (plus.py): native functions that FAST lacks, or whose model loses the value
+def setup_native_models(G: Graph):
+    def replace(parent, name, python_func):  # a model in place of FAST's model of the same function
+        for func in G.get_prop_obj_nodes(parent, name):
+            G.set_node_attr(func, ('pythonfunc', python_func))
+    G.set_node_attr(G.string_cons, ('pythonfunc', string_constructor))
+    replace(G.array_prototype, 'concat', array_p_concat_plus)
+    replace(G.object_cons, 'values', object_values_plus)
+    replace(G.object_cons, 'entries', object_entries_plus)
+    replace(G.get_objs_by_name('JSON', scope=G.BASE_SCOPE)[0], 'stringify', json_stringify_plus)
+    def add():
+        G.add_blank_func_as_prop('from', G.array_cons, array_from)
+        G.add_blank_func_as_prop('fromEntries', G.object_cons, object_from_entries)
+        G.add_blank_func_as_prop('all', G.promise_cons, promise_all)
+        G.url_cons = G.add_blank_func_to_scope('URL', scope=G.BASE_SCOPE, python_func=url_constructor)
+        G.builtin_constructors.append(G.url_cons)
+    plus.new_ids(G, add)
+
+
+def string_constructor(G: Graph, caller_ast, extra, _, value=NodeHandleResult(), *args):
+    """String(x): the value x (the string of x)"""
+    return NodeHandleResult(obj_nodes=to_obj_nodes(G, value, caller_ast))
+
+
+def array_elements(G: Graph, arrays):
+    """the objects of the elements (index or unknown property) of arrays"""
+    elements = []
+    for arr in arrays:
+        for name_node in G.get_prop_name_nodes(arr):
+            name = G.get_node_attr(name_node).get('name')
+            if name == wildcard or is_int(name):
+                elements.extend(G.get_objs_by_name_node(name_node))
+    return elements
+
+
+def array_from(G: Graph, caller_ast, extra, _, iterable=NodeHandleResult(), *args):
+    """Array.from(an array): the array itself; of another value: an array of that value"""
+    returned = []
+    for obj in to_obj_nodes(G, iterable, caller_ast):
+        if G.get_node_attr(obj).get('type') == 'array':
+            returned.append(obj)
+        else:
+            returned.append(to_og_array(G, [[obj]], [[{}]], caller_ast))
+    return NodeHandleResult(obj_nodes=returned, used_objs=iterable.obj_nodes)
+
+
+def object_from_entries(G: Graph, caller_ast, extra, _, entries=NodeHandleResult(), *args):
+    """Object.fromEntries: an object whose properties are the [key, value] pairs"""
+    obj = G.add_obj_node(caller_ast, 'object')
+    for pair in array_elements(G, to_obj_nodes(G, entries, caller_ast)):
+        keys = [val_to_str(G.get_node_attr(k).get('code')) for k in G.get_prop_obj_nodes(pair, '0')] or [wildcard]
+        for key in keys:
+            for value in G.get_prop_obj_nodes(pair, '1'):
+                G.add_obj_as_prop(key if key not in (None, wildcard) else wildcard, parent_obj=obj, tobe_added_obj=value)
+    return NodeHandleResult(obj_nodes=[obj], used_objs=entries.obj_nodes)
+
+
+def own_properties(G: Graph, objs):
+    """(name, value objects) of the own enumerable properties of objs (not __proto__ or constructor)"""
+    props = []
+    for obj in objs:
+        for name_node in G.get_prop_name_nodes(obj):
+            name = G.get_node_attr(name_node).get('name')
+            if name not in ('__proto__', 'constructor', None):
+                props.append((name, G.get_objs_by_name_node(name_node)))
+    return props
+
+
+def object_values_plus(G: Graph, caller_ast, extra, _, obj=NodeHandleResult(), *args):
+    """Object.values: an array of the values, in order (FAST's model counted the skipped properties)"""
+    objs = to_obj_nodes(G, obj, caller_ast)
+    values = [v for _, v in own_properties(G, objs)]
+    arr = to_og_array(G, values, [[{} for _ in v] for v in values], caller_ast)
+    return NodeHandleResult(obj_nodes=[arr], used_objs=objs)
+
+
+def object_entries_plus(G: Graph, caller_ast, extra, _, obj=NodeHandleResult(), *args):
+    """Object.entries: an array of [key, value] pairs"""
+    objs = to_obj_nodes(G, obj, caller_ast)
+    pairs = []
+    for name, values in own_properties(G, objs):
+        key = G.add_obj_node(caller_ast, 'string', name)
+        pairs.append([to_og_array(G, [[key], values], [[{}], [{} for _ in values]], caller_ast)])
+    arr = to_og_array(G, pairs, [[{}] for _ in pairs], caller_ast)
+    return NodeHandleResult(obj_nodes=[arr], used_objs=objs)
+
+
+def array_p_concat_plus(G: Graph, caller_ast, extra, this=NodeHandleResult(), *args):
+    """concat: the elements of this, then of each array argument, and each other argument as one element (FAST's model
+    gave an empty array an empty element and dropped an argument that is no array)"""
+    elements = []
+    used_objs = []
+    for arg in (this,) + args:
+        objs = to_obj_nodes(G, arg, caller_ast)
+        used_objs.extend(objs)
+        arrays = [o for o in objs if G.get_node_attr(o).get('type') == 'array']
+        others = [o for o in objs if G.get_node_attr(o).get('type') != 'array']
+        merged = []
+        for arr in arrays:
+            for i, objs_i in enumerate(e for e in to_python_array(G, arr)[0] if e):
+                if i >= len(merged):
+                    merged.append([])
+                merged[i].extend(objs_i)
+        elements.extend(merged)
+        if others:
+            elements.append(others)
+    arr = to_og_array(G, elements, [[{} for _ in e] for e in elements], caller_ast)
+    return NodeHandleResult(obj_nodes=[arr], used_objs=used_objs)
+
+
+def json_stringify_plus(G: Graph, caller_ast, extra, _, value=NodeHandleResult(), *args):
+    """JSON.stringify: a string made of the value and of its properties' values, three levels deep (FAST's model used
+    the value only, so an object's tainted property was lost)"""
+    sources = []
+    level = to_obj_nodes(G, value, caller_ast)
+    for _ in range(4):
+        sources.extend(level)
+        level = [o for obj in level for name, objs in own_properties(G, [obj]) for o in objs if o not in sources]
+    result = G.add_obj_node(caller_ast, 'string', wildcard)
+    add_contributes_to(G, sources, result)
+    return NodeHandleResult(obj_nodes=[result], used_objs=sources)
+
+
+def promise_all(G: Graph, caller_ast, extra, _, iterable=NodeHandleResult(), *args):
+    """Promise.all: a promise fulfilled with an array of the values (a promise's value when it is known)"""
+    elements = []
+    for arr in to_obj_nodes(G, iterable, caller_ast):
+        for objs in to_python_array(G, arr)[0]:
+            values = []
+            for o in objs:
+                fulfilled_with = G.get_node_attr(o).get('fulfilled_with')
+                values.extend(to_obj_nodes(G, fulfilled_with, caller_ast) if fulfilled_with is not None else [o])
+            if values:
+                elements.append(values)
+    arr = to_og_array(G, elements, [[{} for _ in e] for e in elements], caller_ast)
+    return promise_resolve(G, caller_ast, extra, None, NodeHandleResult(obj_nodes=[arr]))
+
+
+URL_FIELDS = ['href', 'origin', 'protocol', 'username', 'password', 'host', 'hostname', 'port', 'pathname', 'search',
+              'hash']
+
+
+def url_constructor(G: Graph, caller_ast, extra, _, url=NodeHandleResult(), base=NodeHandleResult()):
+    """new URL(url, base): its fields and searchParams' get and getAll come from url and base"""
+    sources = to_obj_nodes(G, url, caller_ast) + to_obj_nodes(G, base, caller_ast)
+    def derived():
+        s = G.add_obj_node(caller_ast, 'string', wildcard)
+        add_contributes_to(G, sources, s)
+        return s
+    obj = G.add_obj_node(caller_ast, 'object')
+    G.add_obj_as_prop('__proto__', parent_obj=obj, tobe_added_obj=G.object_prototype)
+    for field in URL_FIELDS:
+        G.add_obj_as_prop(field, parent_obj=obj, tobe_added_obj=derived())
+    params = G.add_obj_as_prop('searchParams', caller_ast, parent_obj=obj)
+    def get(G, caller_ast, extra, _, *args):
+        return NodeHandleResult(obj_nodes=[derived()], used_objs=sources)
+    G.add_blank_func_as_prop('get', params, get)
+    G.add_blank_func_as_prop('getAll', params, lambda G, a, e, _, *args: NodeHandleResult(
+        obj_nodes=[to_og_array(G, [[derived()]], [[{}]], a)], used_objs=sources))
+    G.add_blank_func_as_prop('toString', obj, get)
+    return NodeHandleResult(obj_nodes=[obj], used_objs=sources)
 
 
 def opg_tainted_fake_arg_constructor(G: Graph, call_ast, extra, _, *args):

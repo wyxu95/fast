@@ -23,6 +23,7 @@ class Graph:
         self.cur_scope = None
         self.cur_func = None # deprecated
         self.cur_id = 0
+        self.plus_node_count = 0  # nodes in plus.new_ids's own range (FAST+ switches), not counted in cur_id
         self.entry_file_path = None # for logging purpose only
         self.cur_file_path = None # deprecated, use G.get_cur_file_path()
         self.file_contents = {}
@@ -473,7 +474,7 @@ class Graph:
 
         # self.relabel_nodes()
         # reset cur_id
-        self.cur_id = self.graph.number_of_nodes()
+        self.cur_id = self.graph.number_of_nodes() - self.plus_node_count
         # print('cur_id is reset to', self.cur_id)
 
         if self.num_of_ast_nodes is None:
@@ -505,7 +506,7 @@ class Graph:
     
         # self.relabel_nodes()
         # reset cur_id
-        self.cur_id = self.graph.number_of_nodes()
+        self.cur_id = self.graph.number_of_nodes() - self.plus_node_count
 
         if self.num_of_ast_nodes is None:
             self.num_of_ast_nodes = self.graph.number_of_nodes()
@@ -586,6 +587,7 @@ class Graph:
         self.cur_objs = []
         self.cur_scope = None
         self.cur_id = 0
+        self.plus_node_count = 0
         self.file_contents = {}
 
         # initialize all variables, holy ****!

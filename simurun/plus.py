@@ -25,6 +25,13 @@ FAST_ROBUST_BUILTINS=1  two crashes of FAST's Python models of builtins: a model
     without an argument) gives no result, as FAST already does for a TypeError of a model, instead of ending the run;
     Object.values and Object.entries of a wildcard object no longer return a list inside their list of objects (which
     ended the run with "unhashable type: 'list'").
+FAST_NATIVE_MODELS=1  models of native functions that FAST lacks or that lose the value (modeled_js_builtins.py
+    setup_native_models, modeled_builtin_modules.py): String(x) returns x (FAST's String returned `this`); Array.from;
+    Object.fromEntries; Object.values and Object.entries (in order, with the data flow from the object); concat (an
+    empty array, an argument that is no array); JSON.stringify of an object (its properties' values); Promise.all;
+    util.format with any format (FAST's model dropped the argument of a specifier); path.format; the global URL. A
+    model of a function FAST models already takes the place of FAST's; the new functions get node ids of their own
+    (new_ids), so that all other nodes keep their ids.
 FAST_SINK_LIST and FAST_PACKAGES are switches of the module resolver (esprima-csv/plus.js).
 """
 import os
@@ -80,3 +87,19 @@ def is_model_path(file_path, builtin_path):
 # FAST_ROBUST_BUILTINS: the errors of a builtin's Python model that end its call, not the run, besides FAST's TypeError
 ROBUST_BUILTINS = bool(os.environ.get('FAST_ROBUST_BUILTINS'))
 BUILTIN_ERRORS = (IndexError,) if ROBUST_BUILTINS else ()
+
+NATIVE_MODELS = bool(os.environ.get('FAST_NATIVE_MODELS'))
+
+
+def new_ids(G, create):
+    """Run create() with node ids from a range of their own (from 10**9), so that the ids of all other nodes stay as
+    without the switch: FAST's exploration follows the order of node ids in its sets, and one more builtin node
+    changed the run time of a case from 76 s to more than 300 s."""
+    saved = G.cur_id
+    G.cur_id = getattr(G, 'plus_next_id', 10 ** 9)
+    before = G.graph.number_of_nodes()
+    result = create()
+    G.plus_next_id = G.cur_id
+    G.plus_node_count += G.graph.number_of_nodes() - before
+    G.cur_id = saved
+    return result
