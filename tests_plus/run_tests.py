@@ -175,6 +175,34 @@ for label, statement in NATIVE_STATEMENTS.items():
                   label not in NOT_NATIVE))
     tests.append((name, "os_command", {**PLUS, "FAST_SOURCES": "export"}, None))
 
+# util.promisify(f) is f itself (FAST_NATIVE_MODELS)
+UTIL = "var util = require('util');\n"
+PROMISIFY = {  # vul type, program, found
+    "direct": ("os_command", UTIL + "module.exports = function (t) { util.promisify(cp.exec)(t); };", True),
+    "const_await": ("os_command", "const { promisify } = require('util');\nconst execAsync = promisify(cp.exec);\n"
+                    "module.exports = async function (t) { const { stdout } = await execAsync(t); return stdout; };", True),
+    "node_util": ("os_command", "const { promisify } = require('node:util');\nconst execAsync = promisify(cp.exec);\n"
+                  "module.exports = async function (t) { await execAsync(t); };", True),
+    "comma_call": ("os_command", "const util_1 = require('util');\nconst execAsync = (0, util_1.promisify)(cp.exec);\n"
+                   "module.exports = async function (t) { await execAsync(t); };", True),
+    "execFile": ("os_command", UTIL + "const run = util.promisify(cp.execFile);\n"
+                 "module.exports = async function (t) { await run(t, []); };", True),
+    "own_function": ("os_command", UTIL + "function run(d, done) { cp.exec('ls ' + d); done(null); }\nconst runAsync = util.promisify(run);\n"
+                     "module.exports = async function (t) { await runAsync(t); };", True),
+    "readFile": ("path_traversal", UTIL + "var fs = require('fs');\nconst readFile = util.promisify(fs.readFile);\n"
+                 "module.exports = async function (t) { return await readFile(t, 'utf8'); };", True),
+    "readFile_node_util": ("path_traversal", "const { promisify } = require('node:util');\nvar fs = require('fs');\n"
+                           "const readFile = promisify(fs.readFile);\nmodule.exports = async function (t) { await readFile(t); };", True),
+    "constant": ("os_command", UTIL + "module.exports = function (t) { util.promisify(cp.exec)('ls'); };", False),
+    # an unknown value, no value: the run goes on to the sink after it
+    "unknown": ("os_command", UTIL + "var q = require('some-package');\nvar f = util.promisify(q.run), g = util.promisify(), h = util.promisify(3);\n"
+                "module.exports = function (t) { f(t); g(t); h(t); util.promisify(t)(t); cp.exec(t); };", True),
+}
+for label, (vtype, code, expected) in PROMISIFY.items():
+    name = program(f"promisify_{label}", EXEC + code + "\n")
+    tests.append((name, vtype, {**PLUS, "FAST_SOURCES": "export", "FAST_NATIVE_MODELS": "1"}, expected))
+    tests.append((name, vtype, {**PLUS, "FAST_SOURCES": "export"}, None))
+
 # 6. FAST_IMPORT_HELPERS: a sink call through the import helpers of compiled TypeScript and Babel code, from
 # process.argv[2]; found with the switch (stock FAST and FAST+ without it miss them: the call is no call of FAST's model)
 STAR = ('var __importStar = (this && this.__importStar) || function (mod) { if (mod && mod.__esModule) return mod; '

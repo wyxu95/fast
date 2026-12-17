@@ -105,6 +105,25 @@ def util_format_plus(G: Graph, caller_ast, extra, _, *args):
     return NodeHandleResult(obj_nodes=[result], used_objs=used_objs)
 
 
+def get_util_with_promisify(G: Graph, python_models):
+    """FAST_NATIVE_MODELS: the module util for a file that uses promisify: FAST's model of util with promisify, or an
+    object with promisify alone where FAST has no model of util (path traversal, node:util)"""
+    if python_models:
+        util = get_module(G, 'util')
+    else:
+        if 'util.promisify' not in G.builtin_modules:
+            G.builtin_modules['util.promisify'] = plus.new_ids(G, G.add_obj_node)
+        util = G.builtin_modules['util.promisify']
+    if not G.get_prop_obj_nodes(util, 'promisify'):
+        plus.new_ids(G, lambda: G.add_blank_func_as_prop('promisify', util, util_promisify_plus))
+    return util
+
+
+def util_promisify_plus(G: Graph, caller_ast, extra, _, func=NodeHandleResult(), *args):
+    """FAST_NATIVE_MODELS: util.promisify(f): f itself"""
+    return NodeHandleResult(obj_nodes=to_obj_nodes(G, func, caller_ast))
+
+
 def util_promisify(G: Graph, caller_ast, extra, _, func=NodeHandleResult()):
     returned_objs = []
     func_objs = to_obj_nodes(G, func, caller_ast)

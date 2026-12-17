@@ -34,7 +34,8 @@ FAST_NATIVE_MODELS=1  models of native functions that FAST lacks or that lose th
     empty array, an argument that is no array); JSON.stringify of an object (its properties' values); Promise.all;
     util.format with any format (FAST's model dropped the argument of a specifier); path.format; the global URL. A
     model of a function FAST models already takes the place of FAST's; the new functions get node ids of their own
-    (new_ids), so that all other nodes keep their ids.
+    (new_ids), so that all other nodes keep their ids. util.promisify(f) returns f itself (util and node:util, every
+    vulnerability type), for a require in a file with the word promisify: all other files load util as before.
 FAST_SINK_LIST and FAST_PACKAGES are switches of the module resolver (esprima-csv/plus.js).
 """
 import os
@@ -106,3 +107,10 @@ def new_ids(G, create):
     G.plus_node_count += G.graph.number_of_nodes() - before
     G.cur_id = saved
     return result
+
+
+def file_has_word(path, word):
+    if not path or not os.path.isfile(path):
+        return False
+    with open(path, errors='replace') as f:
+        return word in f.read()

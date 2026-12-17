@@ -3722,7 +3722,11 @@ def handle_require(G: Graph, caller_ast, extra, _, module_names):
 
     returned_objs = set()
     for module_name in module_names:
-        if module_name in modeled_builtin_modules.modeled_modules \
+        if plus.NATIVE_MODELS and module_name in ('util', 'node:util') \
+            and plus.file_has_word(G.get_node_file_path(caller_ast), 'promisify'):
+            returned_objs.add(modeled_builtin_modules.get_util_with_promisify(
+                G, module_name == 'util' and G.vul_type not in built_in_vul_list))
+        elif module_name in modeled_builtin_modules.modeled_modules \
             and G.vul_type not in built_in_vul_list:
             # Python-modeled built-in modules
             # for now mostly fs
